@@ -137,6 +137,11 @@ fun TagScans(roll: Roll, frames: List<Frame>, onDone: () -> Unit) {
                     listOfNotNull(
                         "${count(state.result.tagged, "scan")} tagged.",
                         if (state.result.unmatched > 0) "${count(state.result.unmatched, "scan")} copied without tags." else null,
+                        state.result.failed.takeIf { it.isNotEmpty() }?.let { names ->
+                            val shown = names.take(5).joinToString(", ")
+                            val more = if (names.size > 5) " and ${names.size - 5} more" else ""
+                            "Couldn't tag $shown$more, so ${if (names.size == 1) "it was" else "they were"} copied as they are."
+                        },
                     ).joinToString(" "),
                 )
             },

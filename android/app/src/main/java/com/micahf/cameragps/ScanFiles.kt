@@ -4,6 +4,7 @@ import android.content.ContentResolver
 import android.content.Context
 import android.net.Uri
 import android.provider.OpenableColumns
+import android.util.Log
 import androidx.exifinterface.media.ExifInterface
 import com.micahf.cameragps.db.Frame
 import com.micahf.cameragps.db.Roll
@@ -22,6 +23,8 @@ import java.util.zip.ZipException
 import java.util.zip.ZipInputStream
 import java.util.zip.ZipOutputStream
 
+private const val TAG = "ScanFiles"
+
 /** Reads film scans the user picked and saves EXIF-tagged copies as a ZIP. */
 object ScanFiles {
     /** Where the scans come from. */
@@ -36,7 +39,8 @@ object ScanFiles {
     /** The scans in [source], and how many other files were left out. */
     data class Listing(val source: Source, val scans: List<String>, val others: Int)
 
-    data class Result(val tagged: Int, val unmatched: Int)
+    /** How a save went; [failed] names scans copied untagged because their EXIF couldn't be written. */
+    data class Result(val tagged: Int, val unmatched: Int, val failed: List<String> = emptyList())
 
     /**
      * Finds the scans among [uris]: either one ZIP, or any number of JPEGs.
@@ -83,7 +87,7 @@ object ScanFiles {
         writer.use {
             val afterEach = {
                 ensureActive()
-                progress(writer.tagged + writer.unmatched)
+                progress(writer.tagged + writer.unmatched + writer.failed.size)
             }
             when (val source = listing.source) {
                 is Source.Files -> source.uris.forEach { (name, uri) ->
@@ -94,7 +98,7 @@ object ScanFiles {
                 is Source.Zip -> open(resolver, source.uri).use { copyZip(it, writer, byName, afterEach) }
             }
         }
-        Result(writer.tagged, writer.unmatched)
+        Result(writer.tagged, writer.unmatched, writer.failed.toList())
     }
 
     /** The JPEGs in a ZIP, and how many other files it holds; folders and macOS metadata don't count. */
@@ -145,7 +149,7 @@ object ScanFiles {
 /** Scans couldn't be read or written; the message is fit to show. */
 class ScanException(message: String, cause: Throwable? = null) : IOException(message, cause)
 
-/** Writes scans into a ZIP, tagging each with its frame's EXIF on the way. */
+/** Writes scans into a ZIP, tagging each with its frame's EXIF on the way, or copying it untagged if that fails. */
 class ScanZipWriter(
     out: OutputStream,
     private val roll: Roll,
@@ -159,31 +163,43 @@ class ScanZipWriter(
         private set
     var unmatched = 0
         private set
+    private val failedNames = mutableListOf<String>()
+
+    /** File names of scans that had a frame but couldn't be tagged, so went in untagged. */
+    val failed: List<String> get() = failedNames
 
     /** Adds the scan [name] read from [data], tagged if it has a [frame], under its file name made unique. */
     fun add(name: String, frame: Frame?, data: InputStream) {
         // ExifInterface rewrites a file, so work on a copy. The copy's name is
         // ours, never the entry's, so no ZIP path can reach outside the cache.
-        val temp = File.createTempFile("scan", ".jpg", tempDir)
+        val original = File.createTempFile("scan", ".jpg", tempDir)
+        val copy = if (frame != null) File.createTempFile("tagged", ".jpg", tempDir) else null
         try {
-            temp.outputStream().use { data.copyTo(it) }
-            if (frame != null) {
+            original.outputStream().use { data.copyTo(it) }
+            var source = original
+            if (frame != null && copy != null) {
+                // Tag a second copy: a failed save can leave its file half-rewritten,
+                // and the original then still goes in untouched.
+                original.copyTo(copy, overwrite = true)
                 try {
-                    val exif = ExifInterface(temp.absolutePath)
+                    val exif = ExifInterface(copy.absolutePath)
                     ScanTags.tags(roll, frame, zone).forEach { (tag, value) -> exif.setAttribute(tag, value) }
                     exif.saveAttributes()
+                    source = copy
+                    tagged++
                 } catch (e: IOException) {
-                    throw ScanException("Couldn't tag ${baseName(name)} (${e.message})", e)
+                    Log.w(TAG, "couldn't tag ${baseName(name)}", e)
+                    failedNames += baseName(name)
                 }
-                tagged++
             } else {
                 unmatched++
             }
             zip.putNextEntry(ZipEntry(ScanTags.unique(baseName(name), taken)))
-            temp.inputStream().use { it.copyTo(zip) }
+            source.inputStream().use { it.copyTo(zip) }
             zip.closeEntry()
         } finally {
-            temp.delete()
+            original.delete()
+            copy?.delete()
         }
     }
 
