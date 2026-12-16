@@ -108,4 +108,21 @@ class MigrationTest {
             room.close()
         }
     }
+
+    @Test
+    fun migratesFromVersion3AddingCameras() = runBlocking {
+        val raw = createAt(3, "v3.db")
+        raw.execSQL("INSERT INTO roll (id, name, stock, capacity, loadedAt) VALUES (1, 'Old roll', 'HP5', 36, 100)")
+        raw.close()
+
+        val room = openRoom("v3.db")
+        try {
+            val roll = room.film().rollNow(1)!!
+            assertEquals("HP5", roll.stock)
+            assertEquals(null, roll.camera)
+            assertEquals(FilmCameras.defaults.size, room.film().cameras().first().size)
+        } finally {
+            room.close()
+        }
+    }
 }

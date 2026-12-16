@@ -197,7 +197,7 @@ fun RollScreen(dao: FilmDao, rollId: Long, onClose: () -> Unit, modifier: Modifi
             onDismiss = { editingRoll = false },
             onSave = {
                 editingRoll = false
-                persist { dao.editRoll(it.id, it.name, it.stock, it.iso, it.capacity) }
+                persist { dao.editRoll(it.id, it.name, it.stock, it.iso, it.capacity, it.camera) }
             },
         )
     }

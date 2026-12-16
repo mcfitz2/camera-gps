@@ -44,6 +44,27 @@ abstract class FilmDao {
         FilmStocks.defaults.forEach { addStock(it) }
     }
 
+    /** The camera list, most recently loaded first, then alphabetically. */
+    @Query(
+        """SELECT camera.* FROM camera LEFT JOIN roll ON roll.camera = camera.name
+           GROUP BY camera.id
+           ORDER BY MAX(roll.loadedAt) IS NULL, MAX(roll.loadedAt) DESC, camera.name""",
+    )
+    abstract fun cameras(): Flow<List<FilmCamera>>
+
+    /** Adds [camera] to the list unless one with that name is already there. */
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    abstract suspend fun addCamera(camera: FilmCamera): Long
+
+    @Delete
+    abstract suspend fun deleteCamera(camera: FilmCamera)
+
+    /** Puts back any default cameras that were deleted. */
+    @Transaction
+    open suspend fun restoreDefaultCameras() {
+        FilmCameras.defaults.forEach { addCamera(it) }
+    }
+
     @Query("UPDATE frame SET place = :place WHERE id IN (:ids)")
     abstract suspend fun setPlace(ids: List<Long>, place: String)
 
@@ -51,8 +72,10 @@ abstract class FilmDao {
     abstract suspend fun setNote(id: Long, note: String?)
 
     /** Changes what the user edits on a roll, leaving when it was loaded and finished alone. */
-    @Query("UPDATE roll SET name = :name, stock = :stock, iso = :iso, capacity = :capacity WHERE id = :id")
-    abstract suspend fun editRoll(id: Long, name: String, stock: String?, iso: Int?, capacity: Int)
+    @Query(
+        "UPDATE roll SET name = :name, stock = :stock, iso = :iso, capacity = :capacity, camera = :camera WHERE id = :id",
+    )
+    abstract suspend fun editRoll(id: Long, name: String, stock: String?, iso: Int?, capacity: Int, camera: String?)
 
     @Query("SELECT * FROM frame WHERE id = :id")
     protected abstract suspend fun frameNow(id: Long): Frame?
