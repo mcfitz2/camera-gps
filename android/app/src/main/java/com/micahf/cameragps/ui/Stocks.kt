@@ -29,7 +29,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -41,20 +40,18 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.micahf.cameragps.db.FilmDao
 import com.micahf.cameragps.db.Stock
-import kotlinx.coroutines.launch
 
 /** The film stock list offered when loading a roll: add, delete, restore defaults. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun StocksSheet(dao: FilmDao, onDismiss: () -> Unit) {
-    val scope = rememberCoroutineScope()
     val stocks by dao.stocks().collectAsStateWithLifecycle(emptyList())
     var name by remember { mutableStateOf("") }
     var iso by remember { mutableStateOf("") }
     val exists = stocks.any { it.name.equals(name.trim(), ignoreCase = true) }
     val add = {
         val stock = Stock(name = name.trim(), iso = iso.toIntOrNull())
-        scope.launch { dao.addStock(stock) }
+        persist { dao.addStock(stock) }
         name = ""
         iso = ""
     }
@@ -71,7 +68,7 @@ fun StocksSheet(dao: FilmDao, onDismiss: () -> Unit) {
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
             Text("Film stocks", style = MaterialTheme.typography.headlineSmall)
-            TextButton(onClick = { scope.launch { dao.restoreDefaultStocks() } }) { Text("Restore defaults") }
+            TextButton(onClick = { persist { dao.restoreDefaultStocks() } }) { Text("Restore defaults") }
         }
         Row(
             Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 8.dp),
@@ -104,7 +101,7 @@ fun StocksSheet(dao: FilmDao, onDismiss: () -> Unit) {
                     headlineContent = { Text(stock.name) },
                     supportingContent = stock.iso?.let { { Text("ISO $it") } },
                     trailingContent = {
-                        IconButton(onClick = { scope.launch { dao.deleteStock(stock) } }) {
+                        IconButton(onClick = { persist { dao.deleteStock(stock) } }) {
                             Icon(Icons.Outlined.Delete, "Delete ${stock.name}")
                         }
                     },

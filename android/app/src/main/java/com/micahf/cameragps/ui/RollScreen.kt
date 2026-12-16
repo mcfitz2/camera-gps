@@ -57,7 +57,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -72,7 +71,6 @@ import com.micahf.cameragps.Export
 import com.micahf.cameragps.Places
 import com.micahf.cameragps.db.FilmDao
 import com.micahf.cameragps.db.Frame
-import kotlinx.coroutines.launch
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
@@ -84,7 +82,6 @@ fun RollScreen(dao: FilmDao, rollId: Long, onClose: () -> Unit, modifier: Modifi
     val context = LocalContext.current
     val roll by dao.roll(rollId).collectAsStateWithLifecycle(null)
     val frames by dao.frames(rollId).collectAsStateWithLifecycle(emptyList())
-    val scope = rememberCoroutineScope()
     var menu by remember { mutableStateOf(false) }
     var editingRoll by remember { mutableStateOf(false) }
     var deleting by remember { mutableStateOf(false) }
@@ -181,7 +178,7 @@ fun RollScreen(dao: FilmDao, rollId: Long, onClose: () -> Unit, modifier: Modifi
             }
             item {
                 TextButton(
-                    onClick = { scope.launch { dao.insertBlank(rollId, (frames.lastOrNull()?.number ?: 0) + 1) } },
+                    onClick = { persist { dao.insertBlank(rollId, (frames.lastOrNull()?.number ?: 0) + 1) } },
                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp),
                 ) {
                     Icon(Icons.Filled.Add, null, Modifier.size(18.dp))
@@ -200,7 +197,7 @@ fun RollScreen(dao: FilmDao, rollId: Long, onClose: () -> Unit, modifier: Modifi
             onDismiss = { editingRoll = false },
             onSave = {
                 editingRoll = false
-                scope.launch { dao.editRoll(it.id, it.name, it.stock, it.iso, it.capacity) }
+                persist { dao.editRoll(it.id, it.name, it.stock, it.iso, it.capacity) }
             },
         )
     }
@@ -213,7 +210,7 @@ fun RollScreen(dao: FilmDao, rollId: Long, onClose: () -> Unit, modifier: Modifi
                 TextButton(onClick = {
                     deleting = false
                     onClose()
-                    scope.launch { dao.delete(r) }
+                    persist { dao.delete(r) }
                 }) { Text("Delete") }
             },
             dismissButton = { TextButton(onClick = { deleting = false }) { Text("Cancel") } },
@@ -225,15 +222,15 @@ fun RollScreen(dao: FilmDao, rollId: Long, onClose: () -> Unit, modifier: Modifi
             frame = frame,
             onDismiss = { note ->
                 selected = null
-                if (note != frame.note) scope.launch { dao.setNote(frame.id, note) }
+                if (note != frame.note) persist { dao.setNote(frame.id, note) }
             },
             onInsertBlank = {
                 selected = null
-                scope.launch { dao.insertBlank(rollId, frame.number) }
+                persist { dao.insertBlank(rollId, frame.number) }
             },
             onDelete = {
                 selected = null
-                scope.launch { dao.delete(frame) }
+                persist { dao.delete(frame) }
             },
         )
     }

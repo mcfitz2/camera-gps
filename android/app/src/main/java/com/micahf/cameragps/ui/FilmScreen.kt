@@ -55,7 +55,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -74,7 +73,6 @@ import com.micahf.cameragps.db.FilmDao
 import com.micahf.cameragps.db.Roll
 import com.micahf.cameragps.db.RollSummary
 import com.micahf.cameragps.db.Stock
-import kotlinx.coroutines.launch
 
 /**
  * The Film tab: the roll in the camera, past rolls (each opens its frames),
@@ -98,7 +96,6 @@ fun FilmScreen(
     }
 
     val rolls by dao.rolls().collectAsStateWithLifecycle(emptyList())
-    val scope = rememberCoroutineScope()
     var loading by remember { mutableStateOf(false) }
     var loggerSheet by remember { mutableStateOf(false) }
     var finishing by remember { mutableStateOf(false) }
@@ -169,7 +166,7 @@ fun FilmScreen(
             onDismiss = { loading = false },
             onSave = { roll ->
                 loading = false
-                scope.launch { dao.loadRoll(roll) }
+                persist { dao.loadRoll(roll) }
             },
         )
     }
@@ -194,7 +191,7 @@ fun FilmScreen(
             confirmButton = {
                 TextButton(onClick = {
                     finishing = false
-                    scope.launch { dao.finish(active.id, System.currentTimeMillis()) }
+                    persist { dao.finish(active.id, System.currentTimeMillis()) }
                 }) { Text("Finish") }
             },
             dismissButton = { TextButton(onClick = { finishing = false }) { Text("Cancel") } },
@@ -324,7 +321,6 @@ fun RollSheet(
     onSave: (Roll) -> Unit,
 ) {
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
     val stocks by dao.stocks().collectAsStateWithLifecycle(emptyList())
     var managing by remember { mutableStateOf(false) }
     var field by remember { mutableStateOf(TextFieldValue(initial?.stock ?: "")) }
@@ -401,7 +397,7 @@ fun RollSheet(
                         capacity = capacity,
                     )
                     // A stock typed in by hand joins the list for next time.
-                    roll.stock?.let { scope.launch { dao.addStock(Stock(name = it, iso = roll.iso)) } }
+                    roll.stock?.let { persist { dao.addStock(Stock(name = it, iso = roll.iso)) } }
                     onSave(roll)
                 },
                 modifier = Modifier.fillMaxWidth(),
