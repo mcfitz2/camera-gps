@@ -115,9 +115,7 @@ impl Log {
 
     #[cfg(test)]
     pub fn shot(&self, seq: u32) -> Option<Shot> {
-        (self.first..self.next)
-            .contains(&seq)
-            .then(|| self.shots[seq as usize % CAPACITY])
+        (self.first..self.next).contains(&seq).then(|| self.shots[seq as usize % CAPACITY])
     }
 
     /// Encodes the oldest pending shots that fit in `out`, as the phone reads

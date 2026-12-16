@@ -86,8 +86,8 @@ pub async fn serve<C: Controller>(
     let mut peripheral = stack.peripheral();
 
     let mut scan_data = [0; 31];
-    let scan_len = AdStructure::encode_slice(&[AdStructure::CompleteLocalName(b"Shutter")], &mut scan_data)
-        .unwrap_or(0);
+    let scan_len =
+        AdStructure::encode_slice(&[AdStructure::CompleteLocalName(b"Shutter")], &mut scan_data).unwrap_or(0);
 
     loop {
         let pending = shared.log.borrow().pending() > 0;
