@@ -62,6 +62,7 @@ static mut LOG: Log = Log::EMPTY;
 #[esp_rtos::main]
 async fn main(_spawner: Spawner) -> ! {
     esp_println::logger::init_logger_from_env();
+    info!("reset reason {:?}", esp_hal::system::reset_reason());
     // The slowest clock the BLE controller runs at.
     let peripherals = esp_hal::init(esp_hal::Config::default().with_cpu_clock(CpuClock::_80MHz));
     let rtc = Rtc::new(peripherals.RTC_TIMER);
@@ -171,4 +172,10 @@ fn static_address() -> [u8; 6] {
     }
     addr[5] |= 0xc0;
     addr
+}
+
+/// Resets after a panic's backtrace prints; the shot log survives a reset, a halt loses every later shot.
+#[unsafe(no_mangle)]
+fn custom_halt() -> ! {
+    esp_hal::system::software_reset()
 }

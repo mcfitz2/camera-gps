@@ -30,6 +30,7 @@ esp-alloc = { version = "0.11.0", features = ["esp32c6"] }
 esp-backtrace = { version = "0.20.0", features = [
   "esp32c6",
   "panic-handler",
+  "custom-halt",
   "println",
 ] }
 esp-println = { version = "0.18.0", features = ["esp32c6", "log-04"] }
