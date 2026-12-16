@@ -187,6 +187,17 @@ class ShutterService : Service() {
         private const val LOCATION_TIMEOUT_MS = 15_000L
 
         fun start(context: Context) {
+            // Starting anyway would crash: the service couldn't enter the foreground,
+            // and the wake scan would start it again on every advertisement.
+            if (!context.canRunAsConnectedDevice()) {
+                Log.w(TAG, "no Nearby devices permission; not starting")
+                Wake.disableShutter(context)
+                Notifier(context).problem(
+                    "Nearby devices permission needed",
+                    "Camera GPS can't collect shots from the shutter logger. Open the app to allow it.",
+                )
+                return
+            }
             try {
                 context.startForegroundService(Intent(context, ShutterService::class.java))
             } catch (e: ForegroundServiceStartNotAllowedException) {
