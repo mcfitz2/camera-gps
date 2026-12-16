@@ -125,9 +125,19 @@ class ScanFilesTest {
     }
 
     @Test
-    fun scanThatIsntAJpegFails() {
-        val writer = ScanZipWriter(ByteArrayOutputStream(), roll, temp.newFolder(), zone)
-        assertThrows(ScanException::class.java) { writer.add("x.jpg", frames[0], "not a jpeg".byteInputStream()) }
+    fun scanThatCantBeTaggedIsCopiedUntagged() {
+        val out = ByteArrayOutputStream()
+        val writer = ScanZipWriter(out, roll, temp.newFolder(), zone)
+        writer.use {
+            it.add("roll/x.jpg", frames[0], "not a jpeg".byteInputStream())
+            it.add("roll/a.jpg", frames[0], JPEG.inputStream())
+        }
+        assertEquals(1, writer.tagged)
+        assertEquals(listOf("x.jpg"), writer.failed)
+        val files = unzip(out.toByteArray())
+        assertEquals(listOf("x.jpg", "a.jpg"), files.keys.toList())
+        // The bad scan is copied byte for byte.
+        assertEquals("not a jpeg", files.getValue("x.jpg").readText())
     }
 
     @Test
