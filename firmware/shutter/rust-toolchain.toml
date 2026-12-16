@@ -1,4 +1,6 @@
 [toolchain]
-channel    = "stable"
-components = ["rust-src"]
+# Pinned so a new Rust release can't fail clippy -D warnings in CI on its own;
+# bump it on purpose. rust-version in Cargo.toml is the minimum, not this.
+channel    = "1.98.1"
+components = ["rust-src", "rustfmt", "clippy"]
 targets = ["riscv32imac-unknown-none-elf"]
