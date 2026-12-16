@@ -69,6 +69,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.micahf.cameragps.Prefs
+import com.micahf.cameragps.db.FilmCamera
 import com.micahf.cameragps.db.FilmDao
 import com.micahf.cameragps.db.Roll
 import com.micahf.cameragps.db.RollSummary
@@ -325,6 +326,10 @@ fun RollSheet(
     var managing by remember { mutableStateOf(false) }
     var field by remember { mutableStateOf(TextFieldValue(initial?.stock ?: "")) }
     val stock = field.text
+    val cameras by dao.cameras().collectAsStateWithLifecycle(emptyList())
+    var managingCameras by remember { mutableStateOf(false) }
+    var cameraField by remember { mutableStateOf(TextFieldValue(initial?.camera ?: "")) }
+    val camera = cameraField.text
     var iso by remember { mutableStateOf(initial?.iso) }
     var capacity by remember { mutableStateOf(initial?.capacity ?: 36) }
     var name by remember { mutableStateOf(initial?.name ?: "") }
@@ -365,6 +370,32 @@ fun RollSheet(
                 }
             }
 
+            OutlinedTextField(
+                cameraField,
+                { cameraField = it },
+                label = { Text("Camera") },
+                trailingIcon = {
+                    IconButton(onClick = { managingCameras = true }) { Icon(Icons.Outlined.Edit, "Edit camera list") }
+                },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            // Same narrowing as the stock list above.
+            val typedCamera = camera.trim()
+            val exactCamera = cameras.any { it.name.equals(typedCamera, ignoreCase = true) }
+            val shownCameras =
+                if (typedCamera.isEmpty() || exactCamera) cameras
+                else cameras.filter { it.name.contains(typedCamera, ignoreCase = true) }
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                items(shownCameras, key = { it.id }) { c ->
+                    FilterChip(
+                        selected = c.name.equals(typedCamera, ignoreCase = true),
+                        onClick = { cameraField = TextFieldValue(c.name, TextRange(c.name.length)) },
+                        label = { Text(c.name) },
+                    )
+                }
+            }
+
             Text("ISO", style = MaterialTheme.typography.titleSmall)
             PresetRow(isoPresets, iso, onChange = { iso = it?.takeIf { n -> n > 0 } })
 
@@ -395,9 +426,11 @@ fun RollSheet(
                         stock = stock.trim().ifEmpty { null },
                         iso = iso,
                         capacity = capacity,
+                        camera = camera.trim().ifEmpty { null },
                     )
                     // A stock typed in by hand joins the list for next time.
                     roll.stock?.let { persist { dao.addStock(Stock(name = it, iso = roll.iso)) } }
+                    roll.camera?.let { persist { dao.addCamera(FilmCamera(name = it)) } }
                     onSave(roll)
                 },
                 modifier = Modifier.fillMaxWidth(),
@@ -405,6 +438,7 @@ fun RollSheet(
         }
     }
     if (managing) StocksSheet(dao, onDismiss = { managing = false })
+    if (managingCameras) CamerasSheet(dao, onDismiss = { managingCameras = false })
 }
 
 /**

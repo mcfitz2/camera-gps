@@ -142,6 +142,7 @@ fun RollScreen(dao: FilmDao, rollId: Long, onClose: () -> Unit, modifier: Modifi
             item {
                 Column(Modifier.padding(horizontal = 16.dp).padding(bottom = 8.dp)) {
                     stockLine(r.stock, r.iso)?.let { Text(it, style = MaterialTheme.typography.titleMedium) }
+                    r.camera?.let { Text(it, style = MaterialTheme.typography.bodyLarge) }
                     val loaded = shortDate(context, r.loadedAt)
                     Text(
                         listOf(
