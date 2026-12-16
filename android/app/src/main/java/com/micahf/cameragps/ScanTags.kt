@@ -55,6 +55,13 @@ object ScanTags {
         val tags = linkedMapOf<String, String>()
         tags[ExifInterface.TAG_IMAGE_DESCRIPTION] = description(roll, frame)
         roll.iso?.let { tags[ExifInterface.TAG_PHOTOGRAPHIC_SENSITIVITY] = it.toString() }
+        roll.camera?.takeIf { it.isNotBlank() }?.let {
+            // Digital cameras write the brand as Make and the full name as Model
+            // ("Canon", "Canon EOS R5"); film bodies get the same shape.
+            val model = ascii(it.trim())
+            tags[ExifInterface.TAG_MAKE] = model.substringBefore(' ')
+            tags[ExifInterface.TAG_MODEL] = model
+        }
         val takenAt = frame.takenAt ?: return tags
         val local = Instant.ofEpochMilli(takenAt).atZone(zone)
         tags[ExifInterface.TAG_DATETIME_ORIGINAL] = LOCAL.format(local)

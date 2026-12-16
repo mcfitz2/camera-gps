@@ -38,6 +38,27 @@ class ScanTagsTest {
     }
 
     @Test
+    fun cameraBecomesMakeAndModel() {
+        val tags = ScanTags.tags(roll.copy(camera = "Nikon F3"), frame, zone)
+        assertEquals("Nikon", tags[ExifInterface.TAG_MAKE])
+        assertEquals("Nikon F3", tags[ExifInterface.TAG_MODEL])
+    }
+
+    @Test
+    fun blankFrameStillGetsTheCamera() {
+        val tags = ScanTags.tags(roll.copy(camera = "Leica M6"), frame.copy(takenAt = null), zone)
+        assertEquals("Leica", tags[ExifInterface.TAG_MAKE])
+        assertEquals("Leica M6", tags[ExifInterface.TAG_MODEL])
+    }
+
+    @Test
+    fun oneWordCameraIsBothMakeAndModel() {
+        val tags = ScanTags.tags(roll.copy(camera = "Holga"), frame, zone)
+        assertEquals("Holga", tags[ExifInterface.TAG_MAKE])
+        assertEquals("Holga", tags[ExifInterface.TAG_MODEL])
+    }
+
+    @Test
     fun southernEasternAndBelowSeaLevel() {
         val southern = frame.copy(lat = -33.8688, lon = 151.2093, altM = -2.5)
         val tags = ScanTags.tags(roll, southern, zone)
