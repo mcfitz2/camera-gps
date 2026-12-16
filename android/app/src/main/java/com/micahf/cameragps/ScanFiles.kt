@@ -135,6 +135,10 @@ object ScanFiles {
             block()
         } catch (e: ZipException) {
             throw ScanException("That ZIP can't be read (${e.message})", e)
+        } catch (e: IllegalArgumentException) {
+            // ZipInputStream throws this for entry names that aren't UTF-8,
+            // which is how Windows Explorer stores non-ASCII names.
+            throw ScanException("That ZIP has file names this app can't read. Re-zip it on a Mac or with 7-Zip.", e)
         }
 }
 
