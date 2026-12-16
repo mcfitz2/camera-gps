@@ -139,26 +139,14 @@ class ShutterService : Service() {
         val place = fix?.let { Places.name(this, it.latitude, it.longitude) }
         val named = if (place == null) added else added.map { it.copy(place = place) }
         if (place != null) dao.setPlace(added.map { it.id }, place)
-        report(roll, named, newRoll = roll.loadedAt == now)
+        report(roll, named, now)
     }
 
-    private fun report(roll: Roll, added: List<Frame>, newRoll: Boolean) {
-        val first = added.first().number
-        val last = added.last().number
-        val frames = if (first == last) "Frame $last" else "Frames $first–$last"
-        val place = added.last().let {
-            when {
-                it.lat == null -> "no location"
-                it.approximate -> it.place?.let { p -> "near $p" } ?: "approximate location"
-                else -> it.place ?: it.accuracyM?.let { m -> "±%.0f m".format(m) }
-            }
-        }
-        val text = listOfNotNull(place, if (newRoll) "new roll started, rename it in the app" else null)
-        notifier.frames("$frames · ${roll.name}", text.joinToString(" · ").ifEmpty { null })
-        Log.i(TAG, "$frames on ${roll.name}")
-        if (last >= roll.capacity) {
-            notifier.problem("Roll full", "${roll.name} is at frame $last of ${roll.capacity}. Load a new roll in the app.")
-        }
+    private fun report(roll: Roll, added: List<Frame>, now: Long) {
+        val report = ShotReport.of(roll, added, now)
+        notifier.frames(report.title, report.text)
+        Log.i(TAG, "${report.frames} on ${roll.name}")
+        report.rollFull?.let { notifier.problem("Roll full", it) }
     }
 
     /** A fresh fix with sea-level altitude, or the last known one if none comes in time. */
@@ -199,6 +187,17 @@ class ShutterService : Service() {
         private const val LOCATION_TIMEOUT_MS = 15_000L
 
         fun start(context: Context) {
+            // Starting anyway would crash: the service couldn't enter the foreground,
+            // and the wake scan would start it again on every advertisement.
+            if (!context.canRunAsConnectedDevice()) {
+                Log.w(TAG, "no Nearby devices permission; not starting")
+                Wake.disableShutter(context)
+                Notifier(context).problem(
+                    "Nearby devices permission needed",
+                    "Camera GPS can't collect shots from the shutter logger. Open the app to allow it.",
+                )
+                return
+            }
             try {
                 context.startForegroundService(Intent(context, ShutterService::class.java))
             } catch (e: ForegroundServiceStartNotAllowedException) {

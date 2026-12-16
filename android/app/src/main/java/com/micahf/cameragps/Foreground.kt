@@ -1,8 +1,11 @@
 package com.micahf.cameragps
 
+import android.Manifest
 import android.app.ForegroundServiceStartNotAllowedException
 import android.app.Notification
 import android.app.Service
+import android.content.Context
+import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.util.Log
 
@@ -30,3 +33,11 @@ internal fun Service.startForegroundFor(id: Int, notification: Notification, wit
     }
     return null
 }
+
+/**
+ * Whether Android will let a service run in the foreground as a connected
+ * device, which needs Bluetooth connect or scan permission (Nearby devices).
+ */
+internal fun Context.canRunAsConnectedDevice(): Boolean =
+    listOf(Manifest.permission.BLUETOOTH_CONNECT, Manifest.permission.BLUETOOTH_SCAN)
+        .any { checkSelfPermission(it) == PackageManager.PERMISSION_GRANTED }

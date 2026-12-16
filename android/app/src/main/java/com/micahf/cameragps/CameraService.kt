@@ -198,6 +198,17 @@ class CameraService : Service() {
         private const val FAILURES_TO_REPORT = 3
 
         fun start(context: Context) {
+            // Starting anyway would crash: the service couldn't enter the foreground,
+            // and the wake scan would start it again on every advertisement.
+            if (!context.canRunAsConnectedDevice()) {
+                Log.w(TAG, "no Nearby devices permission; not starting")
+                Wake.disableCamera(context)
+                Notifier(context).problem(
+                    "Nearby devices permission needed",
+                    "Camera GPS can't connect to your camera. Open the app to allow it.",
+                )
+                return
+            }
             try {
                 context.startForegroundService(Intent(context, CameraService::class.java))
             } catch (e: ForegroundServiceStartNotAllowedException) {

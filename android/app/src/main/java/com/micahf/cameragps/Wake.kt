@@ -79,6 +79,10 @@ object Wake {
     @SuppressLint("MissingPermission")
     private fun stop(context: Context, intent: PendingIntent) {
         runCatching { scanner(context)?.stopScan(intent) }
+        // stopScan needs BLUETOOTH_SCAN, which may be the very permission that was
+        // revoked. A cancelled PendingIntent makes the Bluetooth stack drop the scan
+        // on its next delivery, with no permission; enable() makes a fresh one.
+        intent.cancel()
     }
 
     private fun scanner(context: Context): BluetoothLeScanner? =
