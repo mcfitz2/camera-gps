@@ -117,6 +117,12 @@ class ScanFilesTest {
     }
 
     @Test
+    fun backslashesCountAsFolders() {
+        val files = tag(zip("roll\\a.jpg", "..\\..\\b.jpg"))
+        assertEquals(listOf("a.jpg", "b.jpg"), files.keys.toList())
+    }
+
+    @Test
     fun scanThatIsntAJpegFails() {
         val writer = ScanZipWriter(ByteArrayOutputStream(), roll, temp.newFolder(), zone)
         assertThrows(ScanException::class.java) { writer.add("x.jpg", frames[0], "not a jpeg".byteInputStream()) }
