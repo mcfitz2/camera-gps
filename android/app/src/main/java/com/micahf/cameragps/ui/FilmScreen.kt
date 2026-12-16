@@ -370,10 +370,11 @@ fun RollSheet(
             }
 
             Text("ISO", style = MaterialTheme.typography.titleSmall)
-            PresetRow(isoPresets, iso, onChange = { iso = it })
+            PresetRow(isoPresets, iso, onChange = { iso = it?.takeIf { n -> n > 0 } })
 
             Text("Exposures", style = MaterialTheme.typography.titleSmall)
-            PresetRow(exposurePresets, capacity, onChange = { capacity = it ?: 36 })
+            // A roll always has frames: 0 would post "Roll full" on every shot.
+            PresetRow(exposurePresets, capacity, onChange = { capacity = it?.takeIf { n -> n > 0 } ?: 36 })
 
             OutlinedTextField(
                 name,
@@ -410,17 +411,26 @@ fun RollSheet(
     if (managing) StocksSheet(dao, onDismiss = { managing = false })
 }
 
+/**
+ * What the "Other" field shows: what was [typed] while it still reads as [value],
+ * otherwise [value] itself, or nothing when [value] is a preset or null.
+ */
+internal fun otherText(typed: String, value: Int?, presets: List<Int>): String =
+    if (typed.toIntOrNull() == value) typed else value?.takeIf { it !in presets }?.toString() ?: ""
+
 /** Chips for common values, then a field for anything else. */
 @Composable
 private fun PresetRow(presets: List<Int>, value: Int?, onChange: (Int?) -> Unit) {
-    // Keyed on value so a value set elsewhere (picking a stock) shows up here.
-    var other by remember(value) { mutableStateOf(value?.takeIf { it !in presets }?.toString() ?: "") }
+    // Not keyed on value: our own onChange moves value, and that must not wipe
+    // what's being typed. A value set elsewhere still shows, via otherText.
+    var typed by remember { mutableStateOf("") }
+    val other = otherText(typed, value, presets)
     LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
         items(presets) { p ->
             FilterChip(
                 selected = value == p,
                 onClick = {
-                    other = ""
+                    typed = ""
                     onChange(if (value == p) null else p)
                 },
                 label = { Text("$p") },
@@ -433,8 +443,8 @@ private fun PresetRow(presets: List<Int>, value: Int?, onChange: (Int?) -> Unit)
             BasicTextField(
                 other,
                 {
-                    other = it.filter(Char::isDigit).take(5)
-                    onChange(other.toIntOrNull())
+                    typed = it.filter(Char::isDigit).take(5)
+                    onChange(typed.toIntOrNull())
                 },
                 singleLine = true,
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
