@@ -161,13 +161,14 @@ class FilmDaoTest {
         val id = dao.loadRoll(Roll(name = "A", loadedAt = 1))
         dao.finish(id, 5L)
 
-        dao.editRoll(id, "New", "HP5", 400, 24)
+        dao.editRoll(id, "New", "HP5", 400, 24, "Nikon F3")
 
         val roll = dao.rollNow(id)!!
         assertEquals("New", roll.name)
         assertEquals("HP5", roll.stock)
         assertEquals(400, roll.iso)
         assertEquals(24, roll.capacity)
+        assertEquals("Nikon F3", roll.camera)
         assertEquals(5L, roll.finishedAt)
     }
 
@@ -189,5 +190,31 @@ class FilmDaoTest {
         dao.restoreDefaultStocks()
 
         assertEquals(FilmStocks.defaults.size, dao.stocks().first().size)
+    }
+
+    @Test
+    fun addCameraIgnoresNameInAnyCase() = runBlocking {
+        assertTrue(dao.addCamera(FilmCamera(name = "Zz Cam")) > 0)
+        assertEquals(-1L, dao.addCamera(FilmCamera(name = "zz cam")))
+    }
+
+    @Test
+    fun restoreDefaultCamerasPutsBackDeletedDefaults() = runBlocking {
+        dao.restoreDefaultCameras()
+        val toDelete = dao.cameras().first().first { it.name == FilmCameras.defaults.first().name }
+        dao.deleteCamera(toDelete)
+
+        dao.restoreDefaultCameras()
+
+        assertEquals(FilmCameras.defaults.size, dao.cameras().first().size)
+    }
+
+    @Test
+    fun camerasListTheMostRecentlyLoadedFirst() = runBlocking {
+        dao.restoreDefaultCameras()
+        dao.loadRoll(Roll(name = "A", camera = "Nikon F3", loadedAt = 1))
+        dao.loadRoll(Roll(name = "B", camera = "Leica M6", loadedAt = 2))
+
+        assertEquals(listOf("Leica M6", "Nikon F3"), dao.cameras().first().take(2).map { it.name })
     }
 }

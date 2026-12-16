@@ -15,6 +15,7 @@ import java.util.Locale
 object Export {
     private val HEADER = listOf(
         "roll", "frame", "taken_at", "lat", "lon", "accuracy_m", "alt_m", "place", "approximate", "exposure_ms", "note",
+        "camera",
     )
 
     /**
@@ -35,6 +36,7 @@ object Export {
                 if (f.takenAt == null) null else f.approximate.toString(),
                 f.exposureMs?.toString(),
                 text(f.note),
+                text(roll.camera),
             )
         }
         return (listOf(HEADER) + rows).joinToString("") { row -> row.joinToString(",") { field(it) } + "\r\n" }

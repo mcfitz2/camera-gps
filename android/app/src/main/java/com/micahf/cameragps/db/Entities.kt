@@ -13,6 +13,8 @@ data class Roll(
     val name: String,
     val stock: String? = null,
     val iso: Int? = null,
+    /** The camera body, e.g. "Nikon F3"; free text like [stock], suggested from the camera list. */
+    val camera: String? = null,
     /** Exposures on the roll; frames past this still get logged. */
     val capacity: Int = 36,
     val loadedAt: Long,
@@ -63,12 +65,20 @@ data class Stock(
     val iso: Int? = null,
 )
 
+/** A camera body offered when loading a roll. */
+@Entity(tableName = "camera", indices = [Index("name", unique = true)])
+data class FilmCamera(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    @ColumnInfo(collate = ColumnInfo.NOCASE) val name: String,
+)
+
 /** A roll with its frame count, for lists. */
 data class RollSummary(
     val id: Long,
     val name: String,
     val stock: String?,
     val iso: Int?,
+    val camera: String?,
     val capacity: Int,
     val loadedAt: Long,
     val finishedAt: Long?,
