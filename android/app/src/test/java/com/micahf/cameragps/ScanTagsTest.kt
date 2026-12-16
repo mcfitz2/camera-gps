@@ -67,7 +67,10 @@ class ScanTagsTest {
 
     @Test
     fun descriptionIsAscii() {
-        assertEquals("Zurich ? cafe", ScanTags.ascii("Zürich — café"))
+        assertEquals("Zurich - cafe", ScanTags.ascii("Zürich — café"))
+        assertEquals("Roll - Dec 15", ScanTags.ascii("Roll · Dec 15"))
+        assertEquals("Mike's \"best\" roll...", ScanTags.ascii("Mike’s “best” roll…"))
+        assertEquals("Tokyo ?", ScanTags.ascii("Tokyo 東"))
         val tags = ScanTags.tags(roll, frame.copy(approximate = true), zone)
         assertTrue(tags[ExifInterface.TAG_IMAGE_DESCRIPTION]!!.endsWith(" / approximate location"))
     }

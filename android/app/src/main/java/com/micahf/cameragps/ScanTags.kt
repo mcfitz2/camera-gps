@@ -97,11 +97,22 @@ object ScanTags {
         ).joinToString(" / "),
     )
 
-    /** EXIF text is ASCII: drop accents ("Zürich" → "Zurich") and replace anything else with "?". */
+    /**
+     * EXIF text is ASCII: swap common punctuation for its plain form
+     * ("Roll · Dec 15" → "Roll - Dec 15"), drop accents ("Zürich" → "Zurich"),
+     * and replace anything else with "?".
+     */
     internal fun ascii(text: String): String =
-        Normalizer.normalize(text, Normalizer.Form.NFD)
+        Normalizer.normalize(text.map { PLAIN[it] ?: it.toString() }.joinToString(""), Normalizer.Form.NFD)
             .replace(Regex("\\p{M}"), "")
             .replace(Regex("[^\\x20-\\x7e]"), "?")
+
+    /** Punctuation with a plain ASCII stand-in. */
+    private val PLAIN = mapOf(
+        '·' to "-", '•' to "-", '–' to "-", '—' to "-", '−' to "-",
+        '‘' to "'", '’' to "'", '“' to "\"", '”' to "\"",
+        '…' to "...", '\u00A0' to " ", '×' to "x",
+    )
 
     /** Whether a file name is a JPEG, the one scan format EXIF can be written to here. */
     fun isJpeg(name: String): Boolean = name.substringAfterLast('.', "").lowercase() in setOf("jpg", "jpeg")
