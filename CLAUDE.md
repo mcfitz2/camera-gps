@@ -29,3 +29,5 @@
 - Database tests (`FilmDaoTest`, `MigrationTest`) run on the JVM under Robolectric, pinned to SDK 34 in `app/src/test/resources/robolectric.properties`. `MigrationTest` builds old databases from the exported schema JSON.
 - `ShutterProtocolTest` (`android/app/src/test/.../ShutterProtocolTest.kt`) and the `encodes_ages` test in `firmware/shutter/src/shots.rs` share a byte vector. Change both together.
 - The firmware `Log` lives in RTC memory, so its layout must stay stable across reflashes. `MAGIC` in `shots.rs` guards it, so change `MAGIC` if the layout changes.
+- Scan tagging: `ScanTags.kt` (frame matching and EXIF values, pure, tested in `ScanTagsTest`), `ScanFiles.kt` (SAF and ZIP I/O, tested in `ScanFilesTest` under Robolectric with a real JPEG fixture) and `ui/TagScans.kt` (the flow). EXIF text must stay ASCII; go through `ScanTags.ascii`.
+- AGP, `kotlinCompose` and `ksp` in `libs.versions.toml` move together. `kotlinCompose` must equal the Kotlin that AGP bundles (check with `./gradlew :app:dependencies --configuration kotlinCompilerClasspath`), and `ksp` must be the release built for that Kotlin.
