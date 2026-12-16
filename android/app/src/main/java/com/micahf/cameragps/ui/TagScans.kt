@@ -1,9 +1,6 @@
 package com.micahf.cameragps.ui
 
-import android.content.Context
 import android.net.Uri
-import android.provider.DocumentsContract
-import android.util.Log
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
@@ -25,26 +22,22 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.micahf.cameragps.ScanFiles
+import com.micahf.cameragps.ScanJob
 import com.micahf.cameragps.ScanTags
 import com.micahf.cameragps.db.Frame
 import com.micahf.cameragps.db.Roll
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.launch
 import java.io.IOException
-import kotlin.coroutines.cancellation.CancellationException
-
-private const val TAG = "TagScans"
 
 /**
  * Tags film scans with [roll]'s frames: the user picks JPEGs or a ZIP, says
@@ -55,61 +48,68 @@ private const val TAG = "TagScans"
 @Composable
 fun TagScans(roll: Roll, frames: List<Frame>, onDone: () -> Unit) {
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    var reading by remember { mutableStateOf(false) }
+    // Saveable, so the flow picks up where it was after the activity is recreated.
+    var asked by rememberSaveable { mutableStateOf(false) }
+    var picked by rememberSaveable { mutableStateOf("") } // URIs, one per line; Uri itself can't be saved
+    var first by rememberSaveable { mutableStateOf("1") }
+    var pendingOut by rememberSaveable { mutableStateOf<String?>(null) }
+    var error by rememberSaveable { mutableStateOf<String?>(null) }
+    // Re-read from `picked` after recreation rather than saved.
     var listing by remember { mutableStateOf<ScanFiles.Listing?>(null) }
-    var first by remember { mutableStateOf("1") }
-    var job by remember { mutableStateOf<Job?>(null) }
-    var done by remember { mutableIntStateOf(0) }
-    var result by remember { mutableStateOf<ScanFiles.Result?>(null) }
-    var error by remember { mutableStateOf<String?>(null) }
+    var reading by remember { mutableStateOf(false) }
+    val writing by ScanJob.status.collectAsStateWithLifecycle()
     val found = listing
     val matches = remember(found, first, frames) {
         found?.let { ScanTags.match(it.scans, frames, first.toIntOrNull() ?: 1) }.orEmpty()
     }
+    val finish = {
+        ScanJob.clear()
+        onDone()
+    }
 
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
-        if (uris.isEmpty()) {
-            onDone()
-        } else {
-            reading = true
-            scope.launch {
-                try {
-                    val scans = ScanFiles.list(context, uris)
-                    if (scans.scans.isEmpty()) error = "No JPEG scans there. Only JPEGs can be tagged." else listing = scans
-                } catch (e: IOException) {
-                    error = e.message ?: "Couldn't read the scans"
-                } catch (e: SecurityException) {
-                    error = e.message ?: "Couldn't read the scans"
-                } finally {
-                    reading = false
-                }
-            }
-        }
+        if (uris.isEmpty()) finish() else picked = uris.joinToString("\n")
     }
     val save = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) { out ->
-        if (out != null && found != null) {
-            done = 0
-            job = scope.launch {
-                try {
-                    result = ScanFiles.write(context, found, matches, roll, out) { done = it }
-                } catch (e: CancellationException) {
-                    discard(context, out)
-                    throw e
-                } catch (e: Exception) {
-                    Log.w(TAG, "tagging scans", e)
-                    discard(context, out)
-                    error = e.message ?: "Couldn't save the scans"
-                } finally {
-                    job = null
-                }
-            }
+        // Held until the scans are read and the frames are loaded, which after recreation can be a moment later.
+        if (out != null) pendingOut = out.toString()
+    }
+    LaunchedEffect(Unit) {
+        if (!asked) {
+            asked = true
+            ScanJob.clear()
+            pick.launch(arrayOf("image/jpeg", "application/zip", "application/x-zip-compressed"))
         }
     }
-    LaunchedEffect(Unit) { pick.launch(arrayOf("image/jpeg", "application/zip", "application/x-zip-compressed")) }
+    LaunchedEffect(picked) {
+        if (picked.isEmpty() || listing != null || error != null) return@LaunchedEffect
+        reading = true
+        try {
+            val scans = ScanFiles.list(context, picked.lines().map(Uri::parse))
+            if (scans.scans.isEmpty()) error = "No JPEG scans there. Only JPEGs can be tagged." else listing = scans
+        } catch (e: IOException) {
+            error = e.message ?: "Couldn't read the scans"
+        } catch (e: SecurityException) {
+            error = e.message ?: "Couldn't read the scans"
+        } finally {
+            reading = false
+        }
+    }
+    LaunchedEffect(found, pendingOut, frames, error) {
+        val out = pendingOut ?: return@LaunchedEffect
+        if (error != null) {
+            // The scans couldn't be read, so the file the save dialog made will stay empty.
+            ScanJob.discard(context, Uri.parse(out))
+            pendingOut = null
+            return@LaunchedEffect
+        }
+        if (found == null || frames.isEmpty()) return@LaunchedEffect
+        pendingOut = null
+        ScanJob.start(context, found, matches, roll, Uri.parse(out))
+    }
 
     val failed = error
-    val saved = result
+    val state = writing
     when {
         reading -> AlertDialog(
             onDismissRequest = {},
@@ -118,41 +118,47 @@ fun TagScans(roll: Roll, frames: List<Frame>, onDone: () -> Unit) {
             confirmButton = {},
         )
         failed != null -> AlertDialog(
-            onDismissRequest = onDone,
+            onDismissRequest = finish,
             title = { Text("Couldn't tag scans") },
             text = { Text(failed) },
-            confirmButton = { TextButton(onClick = onDone) { Text("OK") } },
+            confirmButton = { TextButton(onClick = finish) { Text("OK") } },
         )
-        saved != null -> AlertDialog(
-            onDismissRequest = onDone,
+        state is ScanJob.State.Failed -> AlertDialog(
+            onDismissRequest = finish,
+            title = { Text("Couldn't tag scans") },
+            text = { Text(state.message) },
+            confirmButton = { TextButton(onClick = finish) { Text("OK") } },
+        )
+        state is ScanJob.State.Saved -> AlertDialog(
+            onDismissRequest = finish,
             title = { Text("Scans tagged") },
             text = {
                 Text(
                     listOfNotNull(
-                        "${count(saved.tagged, "scan")} tagged.",
-                        if (saved.unmatched > 0) "${count(saved.unmatched, "scan")} copied without tags." else null,
+                        "${count(state.result.tagged, "scan")} tagged.",
+                        if (state.result.unmatched > 0) "${count(state.result.unmatched, "scan")} copied without tags." else null,
                     ).joinToString(" "),
                 )
             },
-            confirmButton = { TextButton(onClick = onDone) { Text("Done") } },
+            confirmButton = { TextButton(onClick = finish) { Text("Done") } },
         )
-        job != null -> {
-            val total = found?.scans?.size ?: 1
-            AlertDialog(
-                onDismissRequest = {},
-                title = { Text("Tagging scans") },
-                text = {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        LinearProgressIndicator(progress = { done.toFloat() / total }, modifier = Modifier.fillMaxWidth())
-                        Text("$done of $total")
-                    }
-                },
-                confirmButton = {},
-                dismissButton = { TextButton(onClick = { job?.cancel() }) { Text("Cancel") } },
-            )
-        }
+        state is ScanJob.State.Running -> AlertDialog(
+            onDismissRequest = {},
+            title = { Text("Tagging scans") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    LinearProgressIndicator(
+                        progress = { state.done.toFloat() / state.total.coerceAtLeast(1) },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Text("${state.done} of ${state.total}")
+                }
+            },
+            confirmButton = {},
+            dismissButton = { TextButton(onClick = ScanJob::cancel) { Text("Cancel") } },
+        )
         found != null -> ModalBottomSheet(
-            onDismissRequest = onDone,
+            onDismissRequest = finish,
             sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
         ) {
             Column(
@@ -211,9 +217,3 @@ private fun lineUp(matches: List<ScanTags.Match>): String {
 }
 
 private fun count(n: Int, noun: String) = if (n == 1) "1 $noun" else "$n ${noun}s"
-
-/** Removes a half-written ZIP. */
-private fun discard(context: Context, uri: Uri) {
-    runCatching { DocumentsContract.deleteDocument(context.contentResolver, uri) }
-        .onFailure { Log.w(TAG, "discard $uri", it) }
-}
