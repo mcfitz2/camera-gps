@@ -30,6 +30,7 @@ import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.EditNote
 import androidx.compose.material.icons.outlined.LocationSearching
 import androidx.compose.material.icons.outlined.Map
+import androidx.compose.material.icons.outlined.PhotoLibrary
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.outlined.Timer
 import androidx.compose.material3.AlertDialog
@@ -86,6 +87,7 @@ fun RollScreen(dao: FilmDao, rollId: Long, onClose: () -> Unit, modifier: Modifi
     var menu by remember { mutableStateOf(false) }
     var editingRoll by remember { mutableStateOf(false) }
     var deleting by remember { mutableStateOf(false) }
+    var tagging by remember { mutableStateOf(false) }
     var selected by remember { mutableStateOf<Frame?>(null) }
     LaunchedEffect(rollId) { nameMissingPlaces(context, dao, rollId) }
     val r = roll ?: return
@@ -112,6 +114,15 @@ fun RollScreen(dao: FilmDao, rollId: Long, onClose: () -> Unit, modifier: Modifi
                             onClick = {
                                 menu = false
                                 editingRoll = true
+                            },
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Tag scans…") },
+                            leadingIcon = { Icon(Icons.Outlined.PhotoLibrary, null) },
+                            enabled = frames.isNotEmpty(),
+                            onClick = {
+                                menu = false
+                                tagging = true
                             },
                         )
                         DropdownMenuItem(
@@ -207,6 +218,7 @@ fun RollScreen(dao: FilmDao, rollId: Long, onClose: () -> Unit, modifier: Modifi
             dismissButton = { TextButton(onClick = { deleting = false }) { Text("Cancel") } },
         )
     }
+    if (tagging) TagScans(r, frames, onDone = { tagging = false })
     selected?.let { frame ->
         FrameSheet(
             frame = frame,
