@@ -24,16 +24,17 @@ use core::cell::RefCell;
 
 use bt_hci::controller::ExternalController;
 use embassy_executor::Spawner;
-use embassy_futures::select::{select, select3};
+use embassy_futures::select::{select3, select4};
 use embassy_sync::signal::Signal;
 use embassy_time::{Duration, Timer};
 use esp_backtrace as _;
 use esp_hal::Persistable;
 use esp_hal::clock::CpuClock;
 use esp_hal::gpio::{Input, InputConfig, Level, Output, OutputConfig, Pull};
+use esp_hal::peripherals::TIMG1;
 use esp_hal::rng::{Rng, Trng, TrngSource};
 use esp_hal::rtc_cntl::Rtc;
-use esp_hal::timer::timg::TimerGroup;
+use esp_hal::timer::timg::{MwdtStage, TimerGroup, Wdt};
 use esp_radio::ble::controller::BleConnector;
 use log::{info, warn};
 use trouble_host::prelude::*;
@@ -50,6 +51,10 @@ const DEBOUNCE: Duration = Duration::from_millis(150);
 /// How long to keep recording without Bluetooth before resetting to retry it.
 /// Shots survive the reset in RTC memory.
 const BLE_RETRY: Duration = Duration::from_secs(300);
+/// A stalled executor resets after this long; well above any blocking BLE call.
+const WATCHDOG: u64 = 30;
+/// How often the watchdog is fed.
+const FEED: Duration = Duration::from_secs(5);
 
 // SAFETY: plain integers and arrays of them; every bit pattern is a valid
 // value, and `Log::is_valid` rejects garbage.
@@ -84,6 +89,10 @@ async fn main(_spawner: Spawner) -> ! {
     let timg0 = TimerGroup::new(peripherals.TIMG0);
     esp_rtos::start(timg0.timer0, peripherals.FROM_CPU_INTR0);
 
+    let mut wdt = TimerGroup::new(peripherals.TIMG1).wdt;
+    wdt.set_timeout(MwdtStage::Stage0, esp_hal::time::Duration::from_secs(WATCHDOG));
+    wdt.enable();
+
     let mut shutter = Input::new(peripherals.GPIO0, InputConfig::default().with_pull(Pull::Up));
     let mut led = Output::new(peripherals.GPIO15, Level::High, OutputConfig::default());
     let log = RefCell::new(log);
@@ -95,7 +104,7 @@ async fn main(_spawner: Spawner) -> ! {
         Err(e) => {
             // Keep recording shots, then reset to retry; the log survives it.
             warn!("bluetooth: {e:?}");
-            select(watch(&mut shutter, &shared), Timer::after(BLE_RETRY)).await;
+            select3(watch(&mut shutter, &shared), Timer::after(BLE_RETRY), feed(&mut wdt)).await;
             warn!("restarting");
             esp_hal::system::software_reset()
         }
@@ -109,7 +118,7 @@ async fn main(_spawner: Spawner) -> ! {
     let mut runner = stack.runner();
     let server = ble::server();
 
-    select3(
+    select4(
         async {
             if let Err(e) = runner.run().await {
                 warn!("ble host: {e:?}");
@@ -122,6 +131,7 @@ async fn main(_spawner: Spawner) -> ! {
             }
         },
         watch(&mut shutter, &shared),
+        feed(&mut wdt),
     )
     .await;
     // Only the BLE host stops; a reset keeps the pending shots.
@@ -145,6 +155,14 @@ async fn watch(shutter: &mut Input<'_>, shared: &ble::Shared<'_, '_>) -> ! {
         }
         shared.changed.signal(());
         Timer::after(DEBOUNCE).await;
+    }
+}
+
+/// Feeds the watchdog while the executor runs, so only a stall resets the chip.
+async fn feed(wdt: &mut Wdt<TIMG1<'_>>) -> ! {
+    loop {
+        wdt.feed();
+        Timer::after(FEED).await;
     }
 }
 
