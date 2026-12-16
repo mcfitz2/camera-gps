@@ -139,26 +139,14 @@ class ShutterService : Service() {
         val place = fix?.let { Places.name(this, it.latitude, it.longitude) }
         val named = if (place == null) added else added.map { it.copy(place = place) }
         if (place != null) dao.setPlace(added.map { it.id }, place)
-        report(roll, named, newRoll = roll.loadedAt == now)
+        report(roll, named, now)
     }
 
-    private fun report(roll: Roll, added: List<Frame>, newRoll: Boolean) {
-        val first = added.first().number
-        val last = added.last().number
-        val frames = if (first == last) "Frame $last" else "Frames $first–$last"
-        val place = added.last().let {
-            when {
-                it.lat == null -> "no location"
-                it.approximate -> it.place?.let { p -> "near $p" } ?: "approximate location"
-                else -> it.place ?: it.accuracyM?.let { m -> "±%.0f m".format(m) }
-            }
-        }
-        val text = listOfNotNull(place, if (newRoll) "new roll started, rename it in the app" else null)
-        notifier.frames("$frames · ${roll.name}", text.joinToString(" · ").ifEmpty { null })
-        Log.i(TAG, "$frames on ${roll.name}")
-        if (last >= roll.capacity) {
-            notifier.problem("Roll full", "${roll.name} is at frame $last of ${roll.capacity}. Load a new roll in the app.")
-        }
+    private fun report(roll: Roll, added: List<Frame>, now: Long) {
+        val report = ShotReport.of(roll, added, now)
+        notifier.frames(report.title, report.text)
+        Log.i(TAG, "${report.frames} on ${roll.name}")
+        report.rollFull?.let { notifier.problem("Roll full", it) }
     }
 
     /** A fresh fix with sea-level altitude, or the last known one if none comes in time. */
