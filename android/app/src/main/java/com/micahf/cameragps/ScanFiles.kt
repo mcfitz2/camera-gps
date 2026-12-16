@@ -135,6 +135,10 @@ object ScanFiles {
             block()
         } catch (e: ZipException) {
             throw ScanException("That ZIP can't be read (${e.message})", e)
+        } catch (e: IllegalArgumentException) {
+            // ZipInputStream throws this for entry names that aren't UTF-8,
+            // which is how Windows Explorer stores non-ASCII names.
+            throw ScanException("That ZIP has file names this app can't read. Re-zip it on a Mac or with 7-Zip.", e)
         }
 }
 
@@ -169,13 +173,13 @@ class ScanZipWriter(
                     ScanTags.tags(roll, frame, zone).forEach { (tag, value) -> exif.setAttribute(tag, value) }
                     exif.saveAttributes()
                 } catch (e: IOException) {
-                    throw ScanException("Couldn't tag ${name.substringAfterLast('/')} (${e.message})", e)
+                    throw ScanException("Couldn't tag ${baseName(name)} (${e.message})", e)
                 }
                 tagged++
             } else {
                 unmatched++
             }
-            zip.putNextEntry(ZipEntry(ScanTags.unique(name.substringAfterLast('/'), taken)))
+            zip.putNextEntry(ZipEntry(ScanTags.unique(baseName(name), taken)))
             temp.inputStream().use { it.copyTo(zip) }
             zip.closeEntry()
         } finally {
@@ -185,3 +189,6 @@ class ScanZipWriter(
 
     override fun close() = zip.close()
 }
+
+/** The file name at the end of a ZIP entry path; Windows-made ZIPs may use backslashes. */
+private fun baseName(entry: String): String = entry.substringAfterLast('/').substringAfterLast('\\')

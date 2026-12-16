@@ -13,6 +13,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.nio.charset.Charset
 import java.time.ZoneId
 import java.util.Base64
 import java.util.zip.ZipEntry
@@ -116,9 +117,28 @@ class ScanFilesTest {
     }
 
     @Test
+    fun backslashesCountAsFolders() {
+        val files = tag(zip("roll\\a.jpg", "..\\..\\b.jpg"))
+        assertEquals(listOf("a.jpg", "b.jpg"), files.keys.toList())
+    }
+
+    @Test
     fun scanThatIsntAJpegFails() {
         val writer = ScanZipWriter(ByteArrayOutputStream(), roll, temp.newFolder(), zone)
         assertThrows(ScanException::class.java) { writer.add("x.jpg", frames[0], "not a jpeg".byteInputStream()) }
+    }
+
+    @Test
+    fun zipWithNamesThatArentUtf8Fails() {
+        // Windows Explorer writes non-ASCII names in CP437 without the UTF-8 flag.
+        val input = ByteArrayOutputStream().also { out ->
+            ZipOutputStream(out, Charset.forName("IBM437")).use { zip ->
+                zip.putNextEntry(ZipEntry("café.jpg"))
+                zip.write(JPEG)
+                zip.closeEntry()
+            }
+        }.toByteArray()
+        assertThrows(ScanException::class.java) { ScanFiles.zipScans(input.inputStream()) }
     }
 
     private companion object {
