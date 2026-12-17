@@ -8,8 +8,8 @@ A two-part FDM housing that holds the main board and a 602040 LiPo cell, with th
 
 | File | What it is |
 |---|---|
-| `build_housing.py` | Builds the base, lid, light pipe, cell, switch, inserts and screws around the imported boards. Each insert is a full model: lead-in taper, two knurled bands twisted opposite ways, a locking groove and a modelled M2x0.4 thread, in the Brass material. The screws are modelled the same way: ISO 10642-form countersunk hex socket heads (4.0 mm, 90°, 1.3 mm key), modelled M2x0.4 threads, alloy steel with a black oxide finish. The 602040 cell has its aluminium pouch, folded side seals, top seal and taped protection board, with a bulk density that makes it weigh 7.5 g (a typical figure, not measured). Its red B+ and black B- leads (1.0 mm silicone) and the foot's yellow S and black G wires (0.8 mm, 30 AWG silicone) run to their pads with solder joints |
-| Section analyses | The build adds nine named sections under Analysis: three lengthwise (Y 0, Y -4.6, Y 9.0), four across (X 2.2, 5.0, 27.3, 50.0) and two plan cuts (Z 9.7, 15.2). Only the centreline one starts on; switch others with their light bulbs |
+| `build_housing.py` | Builds the base, lid, light pipe, cell, switch, inserts and screws around the imported boards. Each insert is a full model: lead-in taper, two knurled bands twisted opposite ways, a locking groove and a modelled M2x0.4 thread, in the Brass material. The screws are modelled the same way: ISO 10642-form countersunk hex socket heads (4.0 mm, 90°, 1.3 mm key), modelled M2x0.4 threads, alloy steel with a black oxide finish. The 602040 cell has its aluminium pouch, folded side seals, top seal and taped protection board, with a bulk density that makes it weigh 7.5 g (a typical figure, not measured). Its red B+ and black B- leads (1.0 mm silicone) and the foot's yellow S and black G wires (0.8 mm, 30 AWG silicone) run to their pads with solder joints. The Mill-Max 0926-1-15-20-75-14-11-0 spring pin (gold-plated brass shell and plunger, beryllium copper spring) and the SHOU HAN MSK12C02 slide switch (black LCP base, nickel-plated phosphor bronze cover with four tabs, silver-plated terminals, white nylon actuator) follow their data sheets for every outside size; the pin's bore, piston and spring are not on its data sheet and are drawn to suit |
+| Section analyses | The build adds ten named sections under Analysis: three lengthwise (Y 0, Y -4.6, Y 9.0), five across (X 2.2, 5.0, 11.5, 27.3, 50.0) and two plan cuts (Z 9.7, 15.2). Only the centreline one starts on; switch others with their light bulbs |
 | `check_housing.py` | Prints overlap volumes. Expect only the inserts, which press into undersized holes |
 | `housing-base.stl`, `housing-lid.stl` | Printable halves |
 | `light-pipe.stl` | Clear light pipe for a later multi-material print. Print without it for now: its channel in the rear wall stays open |
@@ -50,6 +50,6 @@ ASA or ABS. Print both halves split face down: the mating faces stay flat and th
 
 ## Not yet verified
 
-- Slide switch actuator height and travel: the model uses the KiCad footprint outline (actuator 1.3 mm wide, 1.6 mm travel). Measure a real switch.
+- Slide switch actuator: the data sheet gives 1.3 mm wide, 1.0 mm high, 1.45 mm proud and 1.6 mm travel. Check the feel through the thumb dish on a real print.
 - The lid's hook clearances, and how the lid rotates on the hook during assembly.
 - Whether the light pipe is bright enough with an empty channel.

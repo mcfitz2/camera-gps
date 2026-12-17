@@ -395,6 +395,7 @@ SECTIONS = [
     ('Lengthwise, slide switch and USB-C (Y 9.0)', 'y', 9.0),
     ('Across, rear wire gap (X 2.2)', 'x', 2.2),
     ('Across, rear foot screws (X 5.0)', 'x', 5.0),
+    ('Across, spring pin and slide switch (X 11.5)', 'x', 11.5),
     ('Across, USB-C (X 27.3)', 'x', 27.3),
     ('Across, nose screw (X 50.0)', 'x', 50.0),
     ('Plan, cell and leads (Z 9.7)', 'z', 9.7),
@@ -417,6 +418,92 @@ def add_sections(design):
     # Adding a section switches the others off, so set visibility once they all exist.
     for i in range(sa.count):
         sa.item(i).isLightBulbOn = i == 0
+
+
+def finish(app, design, comp, body, name, material, appearance):
+    """Adds a temporary body to comp with a name, material and appearance from Fusion's libraries."""
+    b = comp.bRepBodies.add(body)
+    b.name = name
+    b.material = library(app, design, 'material', material)
+    b.appearance = library(app, design, 'appearance', appearance)
+    return b
+
+
+def spring_pin(app, design, root, k):
+    """Models the Mill-Max 0926-1-15-20-75-14-11-0 spring pin, mounted upside down in the foot.
+
+    Outside sizes are from the Mill-Max data sheet. The pin hangs from its flange on the foot's
+    top face, plunger down through the 1.70 mm hole, tail up into the base's pocket, plunger free.
+    The data sheet gives no inside sizes, so the bore, piston and spring are drawn to suit.
+    """
+    x, y = PIN_X, 0.0
+    shell = k.join(k.cyl(x, y, 0.254, 1.932, 1.778),                 # tail, .070 dia
+                   k.cyl(x, y, 1.932, 2.032, 1.778, 1.578),          # tail end chamfer
+                   k.cyl(x, y, 0.0, 0.254, 2.159),                   # flange, .085 dia x .010
+                   k.cyl(x, y, -0.254, 0.0, 1.626),                  # collar, .064 dia
+                   k.cyl(x, y, -1.55, -0.254, 1.499))                # barrel, .059 dia
+    k.cut(shell, k.cyl(x, y, -1.6, -1.35, 1.12),                      # crimped mouth
+          k.cyl(x, y, -1.35, 1.8, 1.25))                              # bore
+    tip_r = 0.5335                                                     # plunger .042 dia, round end
+    tip_z = -3.175 + tip_r                                             # .125 below the flange at rest
+    plunger = k.join(k.cyl(x, y, tip_z, -0.9, 2 * tip_r),
+                     k.cyl(x, y, -1.3, -0.9, 1.2),                    # piston, held by the crimp
+                     k.t.createSphere(P(x, y, tip_z), tip_r / 10))
+    spring = None
+    for i in range(12):
+        zc = -0.825 + i * 0.2318                                      # one coil turn per ring
+        ring = k.cut(k.cyl(x, y, zc - 0.075, zc + 0.075, 1.15), k.cyl(x, y, zc - 0.1, zc + 0.1, 0.85))
+        spring = ring if spring is None else k.join(spring, ring)
+    occ = root.occurrences.addNewComponent(adsk.core.Matrix3D.create())
+    comp = occ.component
+    comp.name = 'Spring pin Mill-Max 0926-1-15-20-75-14-11-0'
+    # Brass 360 shell and plunger with 20 uin gold over nickel; beryllium copper spring with 10 uin gold.
+    finish(app, design, comp, shell, 'Shell', 'Brass', 'Gold - Polished')
+    finish(app, design, comp, plunger, 'Plunger', 'Brass', 'Gold - Polished')
+    finish(app, design, comp, spring, 'Spring', 'Copper, Alloy', 'Gold - Polished')
+    return occ
+
+
+# SHOU HAN MSK12C02 centre in the housing frame, from SW1 at (101.85, 126, -90 deg) on the carrier.
+SW_X, SW_Y = 11.325, 8.65
+
+
+def slide_switch(app, design, root, k):
+    """Models the SHOU HAN MSK12C02 slide switch from its data sheet, actuator toward +Y.
+
+    Body 6.7 x 2.8 x 1.4, tabs 8.0 across, actuator 1.3 wide, 1.0 high and 1.45 proud with
+    1.6 mm travel, terminals 1, 2 and 3 on 1.5 and 3.0 mm spacing, two 0.75 mm posts 3.0 apart.
+    The actuator is drawn at the -X end of its travel, the end SWITCH_ACT starts at.
+    """
+    z = SPLIT
+    x0, x1 = SW_X - 3.35, SW_X + 3.35
+    y0, y1 = SW_Y - 1.4, SW_Y + 1.4
+    a0 = SWITCH_ACT[0]
+    base = k.box(x0 + 0.2, x1 - 0.2, y0, y1, z, z + 1.2)
+    k.cut(base, k.box(SWITCH_ACT[0], SWITCH_ACT[1], y1 - 0.45, y1 + 0.1, z + 0.2, z + 1.2))   # actuator slot
+    for px in (SW_X - 1.5, SW_X + 1.5):                                # locating posts, 0.55 below
+        k.join(base, k.cyl(px, SW_Y, z - 0.4, z + 0.1, 0.75), k.cyl(px, SW_Y, z - 0.55, z - 0.4, 0.45, 0.75))
+    cover = k.join(k.box(x0, x1, y0, y1, z + 1.2, z + 1.4),            # 0.2 cover plate
+                   k.box(x0, x0 + 0.2, y0, y1, z, z + 1.2),
+                   k.box(x1 - 0.2, x1, y0, y1, z, z + 1.2))
+    for ty in (SW_Y - 1.1, SW_Y + 1.1):                                # four gull-wing tabs, 8.0 across
+        for ex, sx in ((x0, -1), (x1, 1)):
+            k.join(cover, k.box(min(ex, ex + sx * 0.425), max(ex, ex + sx * 0.425), ty - 0.225, ty + 0.225, z, z + 0.15),
+                   k.cyl(ex + sx * 0.425, ty, z, z + 0.15, 0.45))
+    legs = None                                                        # terminals 1, 2, 3, 1.0 out
+    for lx in (SW_X + 2.25, SW_X - 0.75, SW_X - 2.25):
+        leg = k.join(k.box(lx - 0.2, lx + 0.2, y0 - 1.0, y0, z, z + 0.15),
+                     k.box(lx - 0.2, lx + 0.2, y0 - 0.15, y0, z, z + 0.6))
+        legs = leg if legs is None else k.join(legs, leg)
+    actuator = k.box(a0, a0 + 1.3, y1 - 0.45, y1 + 1.45, z + 0.2, z + 1.2)
+    occ = root.occurrences.addNewComponent(adsk.core.Matrix3D.create())
+    comp = occ.component
+    comp.name = 'Slide switch SHOU HAN MSK12C02'
+    finish(app, design, comp, base, 'Base, black LCP', 'LCP Plastic', 'Plastic - Matte (Black)')
+    finish(app, design, comp, cover, 'Cover, nickel-plated phosphor bronze', 'Bronze', 'Nickel - Satin')
+    finish(app, design, comp, legs, 'Terminals, silver-plated phosphor bronze', 'Bronze', 'Silver - Satin')
+    finish(app, design, comp, actuator, 'Actuator, white nylon', 'Nylon 6/6', 'Nylon 6-6 (White)')
+    return occ
 
 
 def outer_shell(root):
@@ -584,7 +671,7 @@ def run(_context: str):
                   k.box(45.9, 46.7, -10.7, 10.7, SPLIT, 30))
     for wb in keep_out:
         k.cut(ribs, k.box(wb[0] - 0.3, wb[1] + 0.3, wb[2] - 0.3, wb[3] + 0.3, SPLIT - 1, wb[5] + 0.3))
-    k.cut(ribs, k.box(7.6, 15.0, 7.0, 12, SPLIT - 1, 16.4))               # slide switch body
+    k.cut(ribs, k.box(7.0, 15.65, 7.0, 12, SPLIT - 1, 16.4))              # slide switch, tabs 8.0 across
     k.join(lid, inside(ribs),
            inside(k.cyl(*NOSE_SCREW, SPLIT, 30, 5.2)),                    # nose insert boss
            k.box(1.75, 2.7, 3.5, 9.5, 12.0, SPLIT + 0.1),                 # hook tongue
@@ -618,9 +705,8 @@ def run(_context: str):
 
     lipo_cell(app, design, root, k)
     foot_wires(app, design, root, k)
-    sw = k.join(k.box(7.975, 14.675, 7.25, 10.05, SPLIT, 16.0),
-                k.box(9.875, 11.175, 10.05, 11.5, 14.9, 15.9))
-    new_part(root, 'Slide switch SHOU HAN MSK12C02', [sw])
+    slide_switch(app, design, root, k)
+    spring_pin(app, design, root, k)
     # Inserts go in lead-in first: downward into the base floor, upward into the lid's nose boss.
     insert = heat_set_insert(app, design, root, k)
     # Moving the modelling occurrence in direct mode would drag the component's geometry with it,
