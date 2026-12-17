@@ -388,6 +388,37 @@ def countersunk_screw(app, design, root, k, length):
     return occ
 
 
+# Section analyses: (name, base plane, offset in mm along housing X, Y or Z). The first one starts on.
+SECTIONS = [
+    ('Lengthwise, centreline (Y 0)', 'y', 0.0),
+    ('Lengthwise, foot screws and G wire (Y -4.6)', 'y', -4.6),
+    ('Lengthwise, slide switch and USB-C (Y 9.0)', 'y', 9.0),
+    ('Across, rear wire gap (X 2.2)', 'x', 2.2),
+    ('Across, rear foot screws (X 5.0)', 'x', 5.0),
+    ('Across, USB-C (X 27.3)', 'x', 27.3),
+    ('Across, nose screw (X 50.0)', 'x', 50.0),
+    ('Plan, cell and leads (Z 9.7)', 'z', 9.7),
+    ('Plan, above the board (Z 15.2)', 'z', 15.2),
+]
+
+
+def add_sections(design):
+    """Adds the named section analyses; switch between them with the light bulbs under Analysis."""
+    root = design.rootComponent
+    planes = {'x': root.yZConstructionPlane, 'y': root.xZConstructionPlane, 'z': root.xYConstructionPlane}
+    axis = {'x': 0, 'y': 1, 'z': 2}
+    sa = design.analyses.sectionAnalyses
+    for i, (name, a, off) in enumerate(SECTIONS):
+        n = planes[a].geometry.normal.asArray()[axis[a]]   # the XZ plane's normal may point along -Y
+        si = sa.createInput(planes[a], off / 10 * (1 if n > 0 else -1))
+        si.isHatchShown = True
+        sec = sa.add(si)
+        sec.name = name
+    # Adding a section switches the others off, so set visibility once they all exist.
+    for i in range(sa.count):
+        sa.item(i).isLightBulbOn = i == 0
+
+
 def outer_shell(root):
     """Builds the outer capsule as a filleted solid; returns that body."""
     sk = root.sketches.add(root.xYConstructionPlane)
@@ -609,6 +640,7 @@ def run(_context: str):
     nose.deleteMe()
 
     set_cell_mass(app, design)
+    add_sections(design)
     for d in old:
         d.close(False)
     vp = app.activeViewport
