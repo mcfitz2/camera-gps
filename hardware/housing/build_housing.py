@@ -196,6 +196,150 @@ def heat_set_insert(app, design, root, k):
 SCREW_HEAD_D, SCREW_LAND, SCREW_HEX = 4.0, 0.2, 1.3
 
 
+# Board pads, housing XY at the pad centre: S, G, B-, B+ (KiCad J1-J4, carrier y 30.2).
+PAD_X = 7.1
+PAD_Y = {'S': -2.6, 'G': -4.7, 'B-': -6.8, 'B+': -8.9}
+FOOT_PAD = {'S': (2.4, 1.27), 'G': (2.4, -1.27)}   # foot S and G pads, top face
+CELL_MASS_G = 7.5       # typical 350 mAh 602040 with its protection board
+
+
+def library(app, design, kind, name):
+    """Returns a material or appearance by name, copied into the design on first use."""
+    pool = design.materials if kind == 'material' else design.appearances
+    found = pool.itemByName(name)
+    if found:
+        return found
+    lib = app.materialLibraries.itemByName('Fusion Material Library' if kind == 'material' else 'Fusion Appearance Library')
+    src = lib.materials.itemByName(name) if kind == 'material' else lib.appearances.itemByName(name)
+    return pool.addByCopy(src, name)
+
+
+def smooth(pts, step=0.35):
+    """Samples a Catmull-Rom curve through pts (mm) about every step mm."""
+    import math
+    ext = [pts[0]] + list(pts) + [pts[-1]]
+    out = [pts[0]]
+    for i in range(1, len(ext) - 2):
+        p0, p1, p2, p3 = ext[i - 1], ext[i], ext[i + 1], ext[i + 2]
+        n = max(1, int(math.dist(p1, p2) / step))
+        for s in range(1, n + 1):
+            t = s / n
+            out.append(tuple(0.5 * (2 * b + (-a + c) * t + (2 * a - 5 * b + 4 * c - d) * t * t
+                                    + (-a + 3 * b - 3 * c + d) * t ** 3) for a, b, c, d in zip(p0, p1, p2, p3)))
+    return out
+
+
+def wire(app, design, comp, k, pts, d, colour):
+    """Builds a round wire of diameter d along a smooth curve through pts (mm).
+
+    Short cylinders with spheres at the joints; Fusion's pipe feature on a 3D spline crashed it.
+    """
+    path = smooth(pts)
+    body = k.t.createSphere(P(*path[0]), d / 20)
+    for a, b in zip(path, path[1:]):
+        k.join(body, k.t.createCylinderOrCone(P(*a), d / 20, P(*b), d / 20), k.t.createSphere(P(*b), d / 20))
+    body = comp.bRepBodies.add(body)
+    body.material = library(app, design, 'material', 'Rubber, Silicone')
+    body.appearance = library(app, design, 'appearance', colour)
+    return body
+
+
+def solder(app, design, comp, k, x, y, z, length):
+    """A flattened solder fillet over a wire end lying along X on a pad whose top is at z."""
+    blob = k.join(k.cyl(x - length / 2, y, z, z + 0.45, 1.5, 1.2),
+                  k.cyl(x - length / 2 + 0.3, y, z, z + 0.45, 1.5, 1.2))
+    k.join(blob, k.box(x - length / 2, x + length / 2 - 0.4, y - 0.75, y + 0.75, z, z + 0.25))
+    body = comp.bRepBodies.add(blob)
+    body.name = 'Solder'
+    body.material = library(app, design, 'material', 'Tin-Aluminium-Copper (Sn-Ag-Cu)')
+    body.appearance = library(app, design, 'appearance', 'Silver - Satin')
+
+
+def lipo_cell(app, design, root, k):
+    """Models a 602040 pouch cell: cup, folded side seals, top seal, taped protection board, leads."""
+    x0, x1, y0, y1, z0, z1 = CELL
+    occ = root.occurrences.addNewComponent(adsk.core.Matrix3D.create())
+    comp = occ.component
+    comp.name = 'LiPo cell 602040'
+    head = x0 + 3.9                         # protection board zone at the lead end
+
+    pouch = comp.bRepBodies.add(k.box(head, x1, y0 + 0.7, y1 - 0.7, z0, z1))
+    pouch.name = 'Pouch'
+    fil = comp.features.filletFeatures
+    fi = fil.createInput()
+    edges = adsk.core.ObjectCollection.create()
+    for e in pouch.edges:
+        edges.add(e)
+    fi.edgeSetInputs.addConstantRadiusEdgeSet(edges, adsk.core.ValueInput.createByReal(0.09), True)
+    fil.add(fi)
+    pouch = comp.bRepBodies.itemByName('Pouch')
+
+    foil = library(app, design, 'appearance', 'Aluminum - Satin')
+    parts = []
+    for side in (-1, 1):                    # side seals, folded up against the cup
+        yy = y1 - 0.45 if side > 0 else y0 + 0.2
+        parts.append(('Side seal', k.box(head + 0.3, x1 - 0.5, yy, yy + 0.25, z0 + 0.2, z1 - 1.4)))
+    parts.append(('Top seal', k.box(head - 0.6, head + 0.2, y0 + 0.3, y1 - 0.3, z0 + 0.2, z0 + 0.5)))
+    for name, b in parts:
+        body = comp.bRepBodies.add(b)
+        body.name = name
+        body.appearance = foil
+
+    # Protection board folded onto the top seal and wrapped in polyimide tape.
+    wrap = comp.bRepBodies.add(k.box(x0, head - 0.1, y0 + 1.4, y1 - 1.4, z0 + 0.6, z1 - 1.0))
+    wrap.name = 'Protection board in polyimide tape'
+    wrap.material = library(app, design, 'material', 'Polymide (Kapton)')
+    wrap.appearance = library(app, design, 'appearance', 'Polymide (Kapton)')
+
+    # Leads leave the board's rear face, drop back to the wire gap, rise behind the main board
+    # and lie forward onto their pads.
+    zc = (z0 + z1) / 2
+    for name, ly, colour in (('B+', -7.6, 'Plastic - Glossy (Red)'), ('B-', -6.0, 'Plastic - Glossy (Black)')):
+        py = PAD_Y[name]
+        pts = [(x0 + 1.0, ly, zc), (x0 - 0.3, ly, zc), (3.6, (ly + py) / 2, zc + 0.2), (2.3, py, zc + 1.6),
+               (2.2, py, 13.2), (2.6, py, 14.9), (3.6, py, 15.25), (5.0, py, 15.15), (PAD_X + 0.9, py, 15.1)]
+        wire(app, design, comp, k, pts, 1.0, colour).name = f'Lead {name}'
+        solder(app, design, comp, k, PAD_X, py, BOARD_BOT + 1.6, 2.4)
+    return occ
+
+
+def set_cell_mass(app, design):
+    """Gives the cell's pouch a bulk density so the cell, without its leads, weighs CELL_MASS_G."""
+    comp = design.allComponents.itemByName('LiPo cell 602040')
+    pouch = comp.bRepBodies.itemByName('Pouch')
+    wrap = comp.bRepBodies.itemByName('Protection board in polyimide tape')
+    # Pouch density chosen so the whole cell weighs what a typical 602040 does.
+    mat = design.materials.itemByName('LiPo cell, bulk')
+    if not mat:
+        mat = design.materials.addByCopy(
+            app.materialLibraries.itemByName('Fusion Material Library').materials.itemByName('Aluminum'),
+            'LiPo cell, bulk')
+    other = wrap.volume * 1.42                       # grams, polyimide-wrapped board
+    mat.materialProperties.itemById('structural_Density').value = (CELL_MASS_G - other) / pouch.volume * 1000
+    pouch.material = mat
+    for b in comp.bRepBodies:
+        if b.name in ('Side seal', 'Top seal'):
+            b.material = mat
+
+
+
+def foot_wires(app, design, root, k):
+    """Models the foot's S and G wires, from the foot pads up the wire passage to the board pads."""
+    occ = root.occurrences.addNewComponent(adsk.core.Matrix3D.create())
+    comp = occ.component
+    comp.name = 'Foot wires, 30 AWG silicone'
+    for name, colour in (('S', 'Plastic - Glossy (Yellow)'), ('G', 'Plastic - Glossy (Black)')):
+        fx, fy = FOOT_PAD[name]
+        py = PAD_Y[name]
+        pts = [(fx + 1.1, fy, 0.4), (fx, fy, 0.42), (1.75, fy, 1.4), (1.75, fy * 0.6 + py * 0.1, 5.5),
+               (1.9, (fy + py) / 2, 9.5), (2.05, py, 12.8), (2.5, py, 14.9), (3.6, py, 15.2),
+               (5.0, py, 15.1), (PAD_X + 0.9, py, 15.05)]
+        wire(app, design, comp, k, pts, 0.8, colour).name = f'Wire {name}'
+        solder(app, design, comp, k, fx + 0.4, fy, 0.0, 1.6)
+        solder(app, design, comp, k, PAD_X, py, BOARD_BOT + 1.6, 2.4)
+    return occ
+
+
 def countersunk_screw(app, design, root, k, length):
     """Models one black-oxide M2 countersunk screw with a modelled thread; returns its occurrence."""
     import math
@@ -441,7 +585,8 @@ def run(_context: str):
     k.cut(pipe, k.rbox(7.4, 19.7, 0, 4, 6, 3, 45))                        # 45 degree mirror face
     new_part(root, 'Light pipe', [pipe])
 
-    new_part(root, 'LiPo cell 602040', [k.box(*CELL)])
+    lipo_cell(app, design, root, k)
+    foot_wires(app, design, root, k)
     sw = k.join(k.box(7.975, 14.675, 7.25, 10.05, SPLIT, 16.0),
                 k.box(9.875, 11.175, 10.05, 11.5, 14.9, 15.9))
     new_part(root, 'Slide switch SHOU HAN MSK12C02', [sw])
@@ -463,6 +608,7 @@ def run(_context: str):
     root.occurrences.addExistingComponent(nose.component, frame((*NOSE_SCREW, NOSE_HEAD_Z), *up))
     nose.deleteMe()
 
+    set_cell_mass(app, design)
     for d in old:
         d.close(False)
     vp = app.activeViewport
