@@ -1,0 +1,318 @@
+"""Builds the camera-gps housing in a new Fusion direct-modeling document.
+
+Run it through the Fusion API (Scripts and Add-Ins, or an MCP script call). It imports the
+board STEP files that sit next to this script, places them in the housing frame, and builds
+the base, lid, light pipe, cell, switch, inserts and screws as separate components.
+
+Housing frame, in mm: X points forward (toward the lens), Y to the photographer's left,
+Z up. The origin is the rear edge of the hotshoe foot, on its centreline, on its top face.
+"""
+
+import os
+import adsk.core
+import adsk.fusion
+
+HERE = '/Users/micah/Documents/GitHub/camera-gps/hardware/housing/'
+XIAO_STEP = HERE + 'seeed-xiao-esp32c6.step'
+
+# Stack heights (Z, mm).
+NECK_TOP = 3.5          # ISO 518: shoe top is at most 1.5, plus 2.0 of clearance
+FLOOR_TOP = 6.6         # top of the foot-screw inserts; the cell sits here
+BOARD_BOT = 13.0
+SPLIT = 14.6            # board top: base below, lid above
+TOP = 21.2              # outer top; USB-C reaches 19.54
+WALL = 1.3
+HALF_W = 11.95          # outer half width; USB-C face is at Y 11.94
+NOSE_C, NOSE_A = 47.0, 7.5   # nose ellipse centre X and length
+
+BOARD_REAR = 3.0        # board rear edge X: rear wall + 1.7 mm wire gap
+CELL = (5.7, 45.7, -10.0, 10.0, 6.7, 12.7)   # 602040, X0 X1 Y0 Y1 Z0 Z1
+FOOT_SCREWS = [(5.0, 4.5), (5.0, -4.5), (16.0, 4.5), (16.0, -4.5)]
+NOSE_SCREW = (50.0, 0.0)
+NOSE_HEAD_Z = 5.5       # underside of the countersunk head seat
+PIN_X = 11.5            # spring pin, 8.5 mm behind the foot's front edge
+LED = (5.9, 2.0)        # LED centre on the board, housing XY
+SWITCH_ACT = (9.875, 12.775)  # actuator X range over its full travel
+
+
+def P(x, y, z):
+    return adsk.core.Point3D.create(x / 10, y / 10, z / 10)
+
+
+def V(x, y, z):
+    return adsk.core.Vector3D.create(x, y, z)
+
+
+class Kit:
+    """Wraps the temporary B-rep manager with mm-based primitives."""
+
+    def __init__(self):
+        self.t = adsk.fusion.TemporaryBRepManager.get()
+
+    def box(self, x0, x1, y0, y1, z0, z1):
+        obb = adsk.core.OrientedBoundingBox3D.create(
+            P((x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2), V(1, 0, 0), V(0, 1, 0),
+            (x1 - x0) / 10, (y1 - y0) / 10, (z1 - z0) / 10)
+        return self.t.createBox(obb)
+
+    def rbox(self, cx, cz, y0, y1, length, height, deg):
+        """Box centred at (cx, cz) in XZ, rotated about Y by deg, spanning y0..y1."""
+        import math
+        a = math.radians(deg)
+        obb = adsk.core.OrientedBoundingBox3D.create(
+            P(cx, (y0 + y1) / 2, cz), V(math.cos(a), 0, math.sin(a)), V(0, 1, 0),
+            length / 10, (y1 - y0) / 10, height / 10)
+        return self.t.createBox(obb)
+
+    def cyl(self, x, y, z0, z1, d0, d1=None):
+        return self.t.createCylinderOrCone(P(x, y, z0), d0 / 20, P(x, y, z1), (d1 or d0) / 20)
+
+    def ycyl(self, x, z, y0, y1, d):
+        return self.t.createCylinderOrCone(P(x, y0, z), d / 20, P(x, y1, z), d / 20)
+
+    def copy(self, b):
+        return self.t.copy(b)
+
+    def join(self, a, *bs):
+        for b in bs:
+            self.t.booleanOperation(a, b, adsk.fusion.BooleanTypes.UnionBooleanType)
+        return a
+
+    def cut(self, a, *bs):
+        for b in bs:
+            self.t.booleanOperation(a, b, adsk.fusion.BooleanTypes.DifferenceBooleanType)
+        return a
+
+    def meet(self, a, b):
+        self.t.booleanOperation(a, b, adsk.fusion.BooleanTypes.IntersectionBooleanType)
+        return a
+
+
+def place(occ, xa, ya, o):
+    m = adsk.core.Matrix3D.create()
+    m.setWithCoordinateSystem(P(*o), V(*xa), V(*ya), V(0, 0, 1))
+    occ.transform2 = m
+
+
+def world_box(body):
+    bb = body.boundingBox
+    return [bb.minPoint.x * 10, bb.maxPoint.x * 10, bb.minPoint.y * 10, bb.maxPoint.y * 10,
+            bb.minPoint.z * 10, bb.maxPoint.z * 10]
+
+
+def new_part(root, name, bodies, color=None, opacity=None):
+    occ = root.occurrences.addNewComponent(adsk.core.Matrix3D.create())
+    occ.component.name = name
+    for b in bodies:
+        body = occ.component.bRepBodies.add(b)
+        if color:
+            body.appearance = color
+    if opacity is not None:
+        occ.opacity = opacity
+    return occ
+
+
+def outer_shell(root):
+    """Builds the outer capsule as a filleted solid; returns that body."""
+    sk = root.sketches.add(root.xYConstructionPlane)
+    sk.isComputeDeferred = True
+    L, A = sk.sketchCurves.sketchLines, sk.sketchCurves.sketchArcs
+    r = 3.0
+    L.addByTwoPoints(P(0, -HALF_W + r, 0), P(0, HALF_W - r, 0))
+    A.addByCenterStartSweep(P(r, HALF_W - r, 0), P(0, HALF_W - r, 0), -3.14159265 / 2)
+    L.addByTwoPoints(P(r, HALF_W, 0), P(NOSE_C, HALF_W, 0))
+    A.addByCenterStartSweep(P(r, -HALF_W + r, 0), P(0, -HALF_W + r, 0), 3.14159265 / 2)
+    L.addByTwoPoints(P(r, -HALF_W, 0), P(NOSE_C, -HALF_W, 0))
+    sk.sketchCurves.sketchEllipses.add(P(NOSE_C, 0, 0), P(NOSE_C, HALF_W, 0), P(NOSE_C + NOSE_A, 0, 0))
+    sk.isComputeDeferred = False
+    profs = adsk.core.ObjectCollection.create()
+    for p in sk.profiles:
+        profs.add(p)
+    ext = root.features.extrudeFeatures
+    ei = ext.createInput(profs, adsk.fusion.FeatureOperations.NewBodyFeatureOperation)
+    ei.setOneSideExtent(adsk.fusion.DistanceExtentDefinition.create(adsk.core.ValueInput.createByReal(TOP / 10)),
+                        adsk.fusion.ExtentDirections.PositiveExtentDirection)
+    body = ext.add(ei).bodies.item(0)
+    if body.boundingBox.maxPoint.x * 10 < NOSE_C + NOSE_A - 0.5:
+        raise RuntimeError('nose profile missing')
+
+    # Side elevation: flat top that rolls down toward the nose, flat underside that sweeps up.
+    sk2 = root.sketches.add(root.xZConstructionPlane)
+    sk2.isComputeDeferred = True
+    m = lambda x, z: sk2.modelToSketchSpace(P(x, 0, z))
+    L2, A2 = sk2.sketchCurves.sketchLines, sk2.sketchCurves.sketchArcs
+    pts_bot = [(-2, NECK_TOP), (44, NECK_TOP)]
+    L2.addByTwoPoints(m(-2, NECK_TOP), m(44, NECK_TOP))
+    A2.addByThreePoints(m(44, NECK_TOP), m(50.5, 4.36), m(57, 7.15))
+    L2.addByTwoPoints(m(57, 7.15), m(57, 17.40))
+    A2.addByThreePoints(m(57, 17.40), m(46.5, TOP - 0.93), m(36, TOP))
+    L2.addByTwoPoints(m(36, TOP), m(-2, TOP))
+    L2.addByTwoPoints(m(-2, TOP), m(-2, NECK_TOP))
+    sk2.isComputeDeferred = False
+    ei2 = ext.createInput(sk2.profiles.item(0), adsk.fusion.FeatureOperations.IntersectFeatureOperation)
+    ei2.setSymmetricExtent(adsk.core.ValueInput.createByReal(3.0), True)
+    ei2.participantBodies = [body]
+    ext.add(ei2)
+    body = root.bRepBodies.item(root.bRepBodies.count - 1)
+
+    # Fillet: 2.5 mm round the top, 1 mm round the underside, skip tangent seams.
+    top_edges = adsk.core.ObjectCollection.create()
+    bot_edges = adsk.core.ObjectCollection.create()
+    for e in body.edges:
+        f1, f2 = e.faces.item(0), e.faces.item(1)
+        pt = e.pointOnEdge
+        _, n1 = f1.evaluator.getNormalAtPoint(pt)
+        _, n2 = f2.evaluator.getNormalAtPoint(pt)
+        if n1.angleTo(n2) < 0.17:
+            continue
+        if n1.z < -0.5 or n2.z < -0.5:
+            bot_edges.add(e)
+        elif n1.z > 0.3 or n2.z > 0.3:
+            top_edges.add(e)
+    fil = root.features.filletFeatures
+    fi = fil.createInput()
+    fi.edgeSetInputs.addConstantRadiusEdgeSet(top_edges, adsk.core.ValueInput.createByReal(0.25), True)
+    fi.edgeSetInputs.addConstantRadiusEdgeSet(bot_edges, adsk.core.ValueInput.createByReal(0.10), True)
+    fil.add(fi)
+    return root.bRepBodies.item(root.bRepBodies.count - 1)
+
+
+def run(_context: str):
+    app = adsk.core.Application.get()
+    old = [d for d in app.documents if d.attributes.itemByName('cameragps', 'housing')]
+    doc = app.documents.add(adsk.core.DocumentTypes.FusionDesignDocumentType)
+    doc.attributes.add('cameragps', 'housing', '1')
+    design = adsk.fusion.Design.cast(app.activeProduct)
+    design.designType = adsk.fusion.DesignTypes.DirectDesignType
+    root = design.rootComponent
+    k = Kit()
+
+    # Boards, placed in the housing frame. KiCad's STEP puts board coordinates in mm with Y flipped.
+    im = app.importManager
+    for f in (HERE + 'hotshoe-foot.step', HERE + 'main-board.step', XIAO_STEP):
+        im.importToTarget(im.createSTEPImportOptions(f), root)
+    for occ in list(root.occurrences):
+        n = occ.component.name
+        occ.isGroundToParent = False
+        if n.startswith('hotshoe'):
+            occ.component.name = 'Hotshoe foot'
+            place(occ, (0, -1, 0), (1, 0, 0), (120, 109.1, -1.6))
+        elif n.startswith('main-board'):
+            occ.component.name = 'Main board'
+            place(occ, (0, -1, 0), (1, 0, 0), (137.325, 110.5, BOARD_BOT))
+        else:
+            occ.component.name = 'Seeed XIAO ESP32-C6'
+            # Seeed's board sits rotated 180 degrees on the carrier; this maps its pads onto ours.
+            place(occ, (0, 1, 0), (-1, 0, 0), (-45.5335, -108.398, SPLIT))
+
+    usb = None
+    keep_out = []   # component boxes the lid ribs must clear
+    for o in root.allOccurrences:
+        for b in o.bRepBodies:
+            wb = world_box(b)
+            if o.component.name.startswith('USB_C'):
+                usb = wb if usb is None else [min(usb[0], wb[0]), max(usb[1], wb[1]), min(usb[2], wb[2]),
+                                              max(usb[3], wb[3]), min(usb[4], wb[4]), max(usb[5], wb[5])]
+            if o.component.name != 'main-board_PCB' and wb[5] > SPLIT - 0.01 and wb[4] > -1.0:
+                keep_out.append(wb)
+
+    # Outer capsule, then a 1.3 mm shell.
+    outer = outer_shell(root)
+    solid = k.copy(outer)
+    sh = root.features.shellFeatures
+    si = sh.createInput(adsk.core.ObjectCollection.createWithArray([outer]), False)
+    si.insideThickness = adsk.core.ValueInput.createByReal(WALL / 10)
+    sh.add(si)
+    shell = k.copy(root.bRepBodies.item(root.bRepBodies.count - 1))
+    for b in list(root.bRepBodies):
+        b.deleteMe()
+    for s in list(root.sketches):
+        s.deleteMe()
+
+    def inside(b):
+        return k.meet(b, k.copy(solid))
+
+    # ---- Base ---------------------------------------------------------------------------
+    base = k.meet(k.copy(shell), k.box(-5, 70, -20, 20, -5, SPLIT))
+    k.join(base,
+           inside(k.box(-1, 70, -20, 20, 0, FLOOR_TOP)),                 # solid floor
+           k.box(0, 19.5, -5.9, 5.9, 0, NECK_TOP + 0.5),                 # neck between the rails
+           inside(k.box(45.9, 70, -20, 20, 0, BOARD_BOT)),               # nose block, front board rest
+           k.box(2.9, 5.4, 3.3, 10.7, FLOOR_TOP - 0.1, BOARD_BOT),       # rear-left board rest, cell stop
+           k.box(2.9, 5.4, -10.7, -9.9, FLOOR_TOP - 0.1, BOARD_BOT),     # rear-right board rest
+           k.box(WALL - 0.1, 1.7, 3.3, 9.7, FLOOR_TOP - 0.1, SPLIT),     # thickens the rear wall at the hook
+           inside(k.box(usb[0] - 0.15, usb[1] + 0.15, HALF_W - WALL - 0.1, 13, SPLIT - 0.1, usb[4] - 0.15)))
+    for x, y in FOOT_SCREWS:
+        k.cut(base, k.cyl(x, y, FLOOR_TOP - 3.0, FLOOR_TOP + 1, 3.0),    # insert pilot, kept above the neck
+              k.cyl(x, y, -1, FLOOR_TOP, 2.3))                            # screw clearance
+    k.cut(base,
+          k.cyl(PIN_X, 0, -1, 2.6, 3.6),                                  # spring pin tail and flange
+          k.box(1.0, 4.4, -2.9, 2.9, -1, FLOOR_TOP + 1),                  # foot wire joints and passage
+          k.box(0.9, 1.75, 3.3, 9.7, 11.8, 13.2),                         # hook slot
+          k.cyl(*NOSE_SCREW, -1, NOSE_HEAD_Z, 4.2),                       # nose screw head counterbore
+          k.cyl(*NOSE_SCREW, NOSE_HEAD_Z, NOSE_HEAD_Z + 0.95, 4.0, 2.1),  # 90 degree countersink
+          k.cyl(*NOSE_SCREW, NOSE_HEAD_Z, SPLIT + 1, 2.3))
+
+    # ---- Lid ----------------------------------------------------------------------------
+    lid = k.meet(k.copy(shell), k.box(-5, 70, -20, 20, SPLIT, 30))
+    ribs = k.join(k.box(3.1, 46.7, 9.75, 10.7, SPLIT, 30),
+                  k.box(9.5, 46.7, -10.7, -9.75, SPLIT, 30),
+                  k.box(45.9, 46.7, -10.7, 10.7, SPLIT, 30))
+    for wb in keep_out:
+        k.cut(ribs, k.box(wb[0] - 0.3, wb[1] + 0.3, wb[2] - 0.3, wb[3] + 0.3, SPLIT - 1, wb[5] + 0.3))
+    k.cut(ribs, k.box(7.6, 15.0, 7.0, 12, SPLIT - 1, 16.4))               # slide switch body
+    k.join(lid, inside(ribs),
+           inside(k.cyl(*NOSE_SCREW, SPLIT, 30, 5.2)),                    # nose insert boss
+           k.box(1.75, 2.7, 3.5, 9.5, 12.0, SPLIT + 0.1),                 # hook tongue
+           k.box(1.0, 1.75, 3.5, 9.5, 12.0, 12.9))                        # hook lip
+    k.cut(lid,
+          k.cyl(*NOSE_SCREW, SPLIT - 1, SPLIT + 3.4, 3.0),                # nose insert pilot
+          k.box(usb[0] - 0.25, usb[1] + 0.25, HALF_W - 3, 14, SPLIT - 1, usb[5] + 0.25),
+          k.box(SWITCH_ACT[0] - 0.3, SWITCH_ACT[1] + 0.3, HALF_W - 3, 14, SPLIT - 1, 16.3),
+          k.box(-1, WALL + 0.5, 0.35, 3.65, 16.45, 18.75))                # light pipe exit
+    # Thumb dish round the switch so the actuator stands proud of the wall.
+    dish = k.join(k.ycyl(SWITCH_ACT[0], 15.3, HALF_W - 0.9, 14, 3.4),
+                  k.ycyl(SWITCH_ACT[1], 15.3, HALF_W - 0.9, 14, 3.4),
+                  k.box(SWITCH_ACT[0], SWITCH_ACT[1], HALF_W - 0.9, 14, 13.6, 17.0))
+    k.cut(lid, k.copy(dish))
+    k.cut(base, dish)
+
+    # ---- Parts ----------------------------------------------------------------------------
+    lib = app.materialLibraries.itemByName('Fusion Appearance Library')
+    def look(name):
+        a = design.appearances.itemByName(name)
+        return a or design.appearances.addByCopy(lib.appearances.itemByName(name), name)
+    abs_look = look('Plastic - Matte (Black)') if lib.appearances.itemByName('Plastic - Matte (Black)') else None
+
+    new_part(root, 'Housing base', [base], abs_look)
+    new_part(root, 'Housing lid', [lid], abs_look, 0.35)
+
+    pipe = k.join(k.box(0, 4.4, 0.5, 3.5, 16.6, 18.6), k.box(4.4, 7.4, 0.5, 3.5, 16.4, 19.7))
+    k.cut(pipe, k.rbox(7.4, 19.7, 0, 4, 6, 3, 45))                        # 45 degree mirror face
+    new_part(root, 'Light pipe', [pipe])
+
+    new_part(root, 'LiPo cell 602040', [k.box(*CELL)])
+    sw = k.join(k.box(7.975, 14.675, 7.25, 10.05, SPLIT, 16.0),
+                k.box(9.875, 11.175, 10.05, 11.5, 14.9, 15.9))
+    new_part(root, 'Slide switch SHOU HAN MSK12C02', [sw])
+    ins = [k.cyl(x, y, FLOOR_TOP - 3.0, FLOOR_TOP, 3.2) for x, y in FOOT_SCREWS]
+    ins.append(k.cyl(*NOSE_SCREW, SPLIT, SPLIT + 3.0, 3.2))
+    new_part(root, 'Brass heat-set insert M2 x 3 x 3.2', ins)
+    scr = []
+    for x, y in FOOT_SCREWS:
+        scr.append(k.join(k.cyl(x, y, -1.6, -0.6, 3.8, 2.0), k.cyl(x, y, -0.6, 6.4, 2.0)))
+    nx, ny = NOSE_SCREW
+    scr.append(k.join(k.cyl(nx, ny, NOSE_HEAD_Z, NOSE_HEAD_Z + 1.0, 3.8, 2.0),
+                      k.cyl(nx, ny, NOSE_HEAD_Z + 1.0, NOSE_HEAD_Z + 12.0, 2.0)))
+    new_part(root, 'Steel M2 countersunk screws', scr)
+
+    for d in old:
+        d.close(False)
+    vp = app.activeViewport
+    cam = vp.camera
+    cam.viewOrientation = adsk.core.ViewOrientations.IsoTopLeftViewOrientation
+    cam.isFitView = True
+    vp.camera = cam
+    print('usb', [round(v, 2) for v in usb])
+    for o in root.occurrences:
+        print(o.component.name, [round(v, 2) for v in world_box(o)])
