@@ -1,0 +1,4 @@
+(fp_lib_table
+  (version 7)
+  (lib (name "hotshoe")(type "KiCad")(uri "${KIPRJMOD}/hotshoe.pretty")(options "")(descr "ISO 518 hotshoe foot footprints"))
+)
