@@ -49,11 +49,12 @@ Without them the release APK is debug-signed.
 
 - Seeed XIAO ESP32-C6, powered over USB-C.
 - Hotshoe centre contact to **D0**, shoe rail to **GND**.
-- The internal pull-up holds D0 high until the flash-sync contact closes.
+- The internal pull-up holds D0 high until the flash-sync contact closes. An extra 10 kΩ pull-up from D0 to 3V3 is optional.
 
 **How it works:**
 
 - Always on, with only the BLE radio running. It records every contact closure as a shot, with a sequence number and how long the contact stayed closed.
+- D0 picks up spikes shorter than about 2 µs, even with nothing on the shoe. A real closure holds low for at least tens of µs, even at 1/1000. The chip's pulse counter ignores lows shorter than 4 µs, and a fall on D0 only counts as a shot if that counter moves.
 - Shots are kept in RTC memory until the phone acknowledges them, so resets and reflashes don't lose them.
 - The advertisement carries a "shots pending" flag, and the app's background scan only matches while it's set.
 - It advertises every 100 ms while shots are pending and every second otherwise. It takes one connection at a time and drops a connection that's quiet for 30 s. Nothing is paired or bonded.
