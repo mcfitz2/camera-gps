@@ -10,7 +10,7 @@ import adsk.fusion
 SHELLS = ['Housing base', 'Housing lid', 'Light pipe']
 CONTENTS = ['Hotshoe foot', 'Main board', 'Seeed XIAO ESP32-C6', 'LiPo cell 602040',
             'Slide switch SHOU HAN MSK12C02', 'Brass heat-set insert M2 x 3 x 3.2',
-            'Steel M2 countersunk screws']
+            'Steel M2 x 8 countersunk hex socket screw', 'Steel M2 x 12 countersunk hex socket screw']
 
 
 def bodies(root, name):

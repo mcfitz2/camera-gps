@@ -70,6 +70,14 @@ class Kit:
     def ycyl(self, x, z, y0, y1, d):
         return self.t.createCylinderOrCone(P(x, y0, z), d / 20, P(x, y1, z), d / 20)
 
+    def stadium(self, x0, x1, z0, z1, y0, y1, grow=0.0):
+        """Rounded-end slot in the XZ plane (like a USB-C face), grown by grow, spanning y0..y1."""
+        x0, x1, z0, z1 = x0 - grow, x1 + grow, z0 - grow, z1 + grow
+        r = (z1 - z0) / 2
+        zc = (z0 + z1) / 2
+        return self.join(self.box(x0 + r, x1 - r, y0, y1, z0, z1),
+                         self.ycyl(x0 + r, zc, y0, y1, 2 * r), self.ycyl(x1 - r, zc, y0, y1, 2 * r))
+
     def copy(self, b):
         return self.t.copy(b)
 
@@ -184,6 +192,58 @@ def heat_set_insert(app, design, root, k):
     return occ
 
 
+# Steel M2 countersunk hex socket screw (ISO 10642 form): 90 degree head, 4.0 mm across.
+SCREW_HEAD_D, SCREW_LAND, SCREW_HEX = 4.0, 0.2, 1.3
+
+
+def countersunk_screw(app, design, root, k, length):
+    """Models one black-oxide M2 countersunk screw with a modelled thread; returns its occurrence."""
+    import math
+    head = SCREW_LAND + (SCREW_HEAD_D - 2.0) / 2           # land plus the 90 degree cone
+    body = k.join(k.cyl(0, 0, 0, SCREW_LAND, SCREW_HEAD_D),
+                  k.cyl(0, 0, SCREW_LAND, head, SCREW_HEAD_D, 2.0),
+                  k.cyl(0, 0, head, length - 0.2, 2.0),
+                  k.cyl(0, 0, length - 0.2, length, 2.0, 1.6))   # lead-in chamfer on the tip
+    # Hex socket: three slabs 60 degrees apart meet in a hexagon, with a cone at the bottom.
+    hexa = None
+    for i in range(3):
+        a = math.radians(60 * i)
+        obb = adsk.core.OrientedBoundingBox3D.create(
+            P(0, 0, 0.4), V(math.cos(a), math.sin(a), 0), V(-math.sin(a), math.cos(a), 0),
+            0.3, SCREW_HEX / 10, 0.1)
+        slab = k.t.createBox(obb)
+        hexa = slab if hexa is None else k.meet(hexa, slab)
+    k.cut(body, hexa, k.cyl(0, 0, 0.8, 1.15, SCREW_HEX * 1.15, 0.2))
+
+    occ = root.occurrences.addNewComponent(adsk.core.Matrix3D.create())
+    comp = occ.component
+    comp.name = f'Steel M2 x {length:g} countersunk hex socket screw'
+    comp.bRepBodies.add(body)
+    b = comp.bRepBodies.item(0)
+    b.name = 'Screw'
+    shank = None
+    for f in b.faces:
+        g = f.geometry
+        if isinstance(g, adsk.core.Cylinder) and abs(g.radius - 0.1) < 1e-4:
+            shank = f
+    tf = comp.features.threadFeatures
+    ti = tf.createInput(shank, tf.createThreadInfo(False, 'ISO Metric profile', 'M2x0.4', '6g'))
+    ti.isModeled = True
+    ti.isFullLength = True
+    tf.add(ti)
+
+    mats = app.materialLibraries.itemByName('Fusion Material Library')
+    steel = design.materials.itemByName('Steel, Alloy') or \
+        design.materials.addByCopy(mats.materials.itemByName('Steel, Alloy'), 'Steel, Alloy')
+    looks = app.materialLibraries.itemByName('Fusion Appearance Library')
+    black = design.appearances.itemByName('Coating - Black Oxide') or \
+        design.appearances.addByCopy(looks.appearances.itemByName('Coating - Black Oxide'), 'Coating - Black Oxide')
+    b = comp.bRepBodies.item(0)
+    b.material = steel
+    b.appearance = black
+    return occ
+
+
 def outer_shell(root):
     """Builds the outer capsule as a filleted solid; returns that body."""
     sk = root.sketches.add(root.xYConstructionPlane)
@@ -288,6 +348,21 @@ def run(_context: str):
             if o.component.name != 'main-board_PCB' and wb[5] > SPLIT - 0.01 and wb[4] > -1.0:
                 keep_out.append(wb)
 
+    # The receptacle's face outline, from a thin slice just behind its front edge.
+    face = None
+    for o in root.allOccurrences:
+        if o.component.name.startswith('USB_C'):
+            for b in o.bRepBodies:
+                x = k.copy(b)
+                if k.t.booleanOperation(x, k.box(usb[0] - 1, usb[1] + 1, 11.6, 11.85, 10, 25),
+                                        adsk.fusion.BooleanTypes.IntersectionBooleanType) and x.volume > 0:
+                    wb = [v * 10 for v in (x.boundingBox.minPoint.x, x.boundingBox.maxPoint.x,
+                                           x.boundingBox.minPoint.z, x.boundingBox.maxPoint.z)]
+                    face = wb if face is None else [min(face[0], wb[0]), max(face[1], wb[1]),
+                                                     min(face[2], wb[2]), max(face[3], wb[3])]
+    fx0, fx1, fz0, fz1 = face
+    fzc = (fz0 + fz1) / 2
+
     # Outer capsule, then a 1.3 mm shell.
     outer = outer_shell(root)
     solid = k.copy(outer)
@@ -313,7 +388,9 @@ def run(_context: str):
            k.box(2.9, 5.4, 3.3, 10.7, FLOOR_TOP - 0.1, BOARD_BOT),       # rear-left board rest, cell stop
            k.box(2.9, 5.4, -10.7, -9.9, FLOOR_TOP - 0.1, BOARD_BOT),     # rear-right board rest
            k.box(WALL - 0.1, 1.7, 3.3, 9.7, FLOOR_TOP - 0.1, SPLIT),     # thickens the rear wall at the hook
-           inside(k.box(usb[0] - 0.15, usb[1] + 0.15, HALF_W - WALL - 0.1, 13, SPLIT - 0.1, usb[4] - 0.15)))
+           # Fills the lid's USB-C notch up to the receptacle, hiding the XIAO's edge.
+           k.cut(inside(k.box(fx0 - 0.05, fx1 + 0.05, HALF_W - WALL, 13, SPLIT - 0.1, fzc)),
+                 k.stadium(fx0, fx1, fz0, fz1, 0, 14, 0.2)))
     for x, y in FOOT_SCREWS:
         k.cut(base, k.cyl(x, y, FLOOR_TOP - 3.0, FLOOR_TOP + 1, 3.0),    # insert pilot, kept above the neck
               k.cyl(x, y, -1, FLOOR_TOP, 2.3))                            # screw clearance
@@ -321,8 +398,8 @@ def run(_context: str):
           k.cyl(PIN_X, 0, -1, 2.6, 3.6),                                  # spring pin tail and flange
           k.box(1.0, 4.4, -2.9, 2.9, -1, FLOOR_TOP + 1),                  # foot wire joints and passage
           k.box(0.9, 1.75, 3.3, 9.7, 11.8, 13.2),                         # hook slot
-          k.cyl(*NOSE_SCREW, -1, NOSE_HEAD_Z, 4.2),                       # nose screw head counterbore
-          k.cyl(*NOSE_SCREW, NOSE_HEAD_Z, NOSE_HEAD_Z + 0.95, 4.0, 2.1),  # 90 degree countersink
+          k.cyl(*NOSE_SCREW, -1, NOSE_HEAD_Z + SCREW_LAND, 4.2),          # nose screw head counterbore
+          k.cyl(*NOSE_SCREW, NOSE_HEAD_Z + SCREW_LAND, NOSE_HEAD_Z + SCREW_LAND + 1.05, 4.2, 2.1),  # 90 deg
           k.cyl(*NOSE_SCREW, NOSE_HEAD_Z, SPLIT + 1, 2.3))
 
     # ---- Lid ----------------------------------------------------------------------------
@@ -339,7 +416,8 @@ def run(_context: str):
            k.box(1.0, 1.75, 3.5, 9.5, 12.0, 12.9))                        # hook lip
     k.cut(lid,
           k.cyl(*NOSE_SCREW, SPLIT - 1, SPLIT + 3.4, 3.0),                # nose insert pilot
-          k.box(usb[0] - 0.25, usb[1] + 0.25, HALF_W - 3, 14, SPLIT - 1, usb[5] + 0.25),
+          k.box(fx0 - 0.12, fx1 + 0.12, HALF_W - 3, 14, SPLIT - 1, fzc),  # USB-C notch, closed by the base
+          k.stadium(fx0, fx1, fz0, fz1, HALF_W - 3, 14, 0.12),
           k.box(SWITCH_ACT[0] - 0.3, SWITCH_ACT[1] + 0.3, HALF_W - 3, 14, SPLIT - 1, 16.3),
           k.box(-1, WALL + 0.5, 0.35, 3.65, 16.45, 18.75))                # light pipe exit
     # Thumb dish round the switch so the actuator stands proud of the wall.
@@ -375,13 +453,15 @@ def run(_context: str):
         root.occurrences.addExistingComponent(insert.component, frame((x, y, FLOOR_TOP - 3.0), (1, 0, 0), (0, 1, 0)))
     root.occurrences.addExistingComponent(insert.component, frame((*NOSE_SCREW, SPLIT + 3.0), (1, 0, 0), (0, -1, 0)))
     insert.deleteMe()
-    scr = []
+    # Screws point up: the foot ones from the foot's underside, the nose one from the nose underside.
+    up = ((1, 0, 0), (0, 1, 0))
+    foot = countersunk_screw(app, design, root, k, 8.0)
     for x, y in FOOT_SCREWS:
-        scr.append(k.join(k.cyl(x, y, -1.6, -0.6, 3.8, 2.0), k.cyl(x, y, -0.6, 6.4, 2.0)))
-    nx, ny = NOSE_SCREW
-    scr.append(k.join(k.cyl(nx, ny, NOSE_HEAD_Z, NOSE_HEAD_Z + 1.0, 3.8, 2.0),
-                      k.cyl(nx, ny, NOSE_HEAD_Z + 1.0, NOSE_HEAD_Z + 12.0, 2.0)))
-    new_part(root, 'Steel M2 countersunk screws', scr)
+        root.occurrences.addExistingComponent(foot.component, frame((x, y, -1.6), *up))
+    foot.deleteMe()
+    nose = countersunk_screw(app, design, root, k, 12.0)
+    root.occurrences.addExistingComponent(nose.component, frame((*NOSE_SCREW, NOSE_HEAD_Z), *up))
+    nose.deleteMe()
 
     for d in old:
         d.close(False)

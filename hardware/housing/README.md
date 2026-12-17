@@ -8,7 +8,7 @@ A two-part FDM housing that holds the main board and a 602040 LiPo cell, with th
 
 | File | What it is |
 |---|---|
-| `build_housing.py` | Builds the base, lid, light pipe, cell, switch, inserts and screws around the imported boards. Each insert is a full model: lead-in taper, two knurled bands twisted opposite ways, a locking groove and a modelled M2x0.4 thread, in the Brass material |
+| `build_housing.py` | Builds the base, lid, light pipe, cell, switch, inserts and screws around the imported boards. Each insert is a full model: lead-in taper, two knurled bands twisted opposite ways, a locking groove and a modelled M2x0.4 thread, in the Brass material. The screws are modelled the same way: ISO 10642-form countersunk hex socket heads (4.0 mm, 90°, 1.3 mm key), modelled M2x0.4 threads, alloy steel with a black oxide finish |
 | `check_housing.py` | Prints overlap volumes. Expect only the inserts, which press into undersized holes |
 | `housing-base.stl`, `housing-lid.stl` | Printable halves |
 | `light-pipe.stl` | Clear light pipe for a later multi-material print. Print without it for now: its channel in the rear wall stays open |
@@ -38,7 +38,7 @@ Coordinates are in mm. X points forward, Y to the photographer's left and Z up. 
 | Board | Bottom at Z 13.0. Rests on two rear ribs and the nose block. The lid's edge ribs press it down | No screws through the board. The ribs skip every part on the board |
 | Split | Z 14.6, the board's top face | |
 | Wires | 1.7 mm gap behind the board, over a 3.4 × 5.8 mm passage through the floor to the foot's S and G pads | Foot and cell wires come up behind the board and land on the S, G, B- and B+ pads |
-| USB-C | Opening matches the receptacle (+0.25 mm). Its face sits flush with the left wall | A moulded plug's overmould rests on the outside of the wall, so no recess is needed. A strip on the base fills the slot under the receptacle |
+| USB-C | Opening follows the receptacle's rounded outline (+0.12 mm). Its face sits flush with the left wall | A moulded plug's overmould rests on the outside of the wall, so no recess is needed. The lid's notch is open below the receptacle so the lid can drop on; a tab on the base fills it up to the receptacle, so the XIAO's edge doesn't show |
 | Slide switch | Slot over its full travel, inside a 0.9 mm deep thumb dish | The actuator ends 0.45 mm proud of the dish floor |
 | Light pipe | Rises from the LED, turns 45° and leaves through the rear wall at Z 16.6 to 18.6 | Points the status LED at the photographer |
 | Closure | Hook on the lid's rear edge, plus one steel M2 × 12 countersunk screw up through the nose into a brass insert in the lid | Hook the rear in, lower the nose, then fit the screw |
