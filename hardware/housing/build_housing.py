@@ -112,6 +112,78 @@ def new_part(root, name, bodies, color=None, opacity=None):
     return occ
 
 
+def frame(origin, xa, ya):
+    """Returns a placement matrix; Z follows from X and Y, so (1,0,0),(0,-1,0) flips it."""
+    xv, yv = V(*xa), V(*ya)
+    m = adsk.core.Matrix3D.create()
+    m.setWithCoordinateSystem(P(*origin), xv, yv, xv.crossProduct(yv))
+    return m
+
+
+# Generic M2 x 3 x 3.2 knurled brass insert, local Z 0 at the lead-in end.
+INSERT_OD, INSERT_L = 3.2, 3.0
+INSERT_BANDS = ((0.5, 1.35, 30), (1.75, 2.8, -30))   # Z0, Z1, knurl twist in degrees
+INSERT_TEETH = 18
+
+
+def heat_set_insert(app, design, root, k):
+    """Models one knurled brass insert with a modelled M2x0.4 thread; returns its occurrence."""
+    import math
+    r = INSERT_OD / 2
+    body = k.join(k.cyl(0, 0, 0, 0.5, 2.7, 2.95),                  # lead-in taper
+                  k.cyl(0, 0, 0.5, 1.35, INSERT_OD),
+                  k.cyl(0, 0, 1.35, 1.75, 2.6),                    # groove that locks into the plastic
+                  k.cyl(0, 0, 1.75, 2.8, INSERT_OD),
+                  k.cyl(0, 0, 2.8, INSERT_L, INSERT_OD, 2.9))      # top chamfer
+    # Straight-sided V grooves, tilted so the two bands twist opposite ways like a diamond knurl.
+    side, depth = 0.4, 0.15
+    centre_r = r - depth + side / math.sqrt(2)
+    for z0, z1, twist in INSERT_BANDS:
+        t = math.radians(twist)
+        for i in range(INSERT_TEETH):
+            a = 2 * math.pi * i / INSERT_TEETH
+            rad = V(math.cos(a), math.sin(a), 0)
+            tan = V(-math.sin(a), math.cos(a), 0)
+            axis = V(tan.x * math.sin(t), tan.y * math.sin(t), math.cos(t))
+            w = axis.crossProduct(rad)
+            width = V((rad.x + w.x) / math.sqrt(2), (rad.y + w.y) / math.sqrt(2), (rad.z + w.z) / math.sqrt(2))
+            obb = adsk.core.OrientedBoundingBox3D.create(
+                P(centre_r * rad.x, centre_r * rad.y, (z0 + z1) / 2), axis, width,
+                (z1 - z0) / math.cos(t) / 10 + 0.02, side / 10, side / 10)
+            k.cut(body, k.t.createBox(obb))
+    k.cut(body, k.cyl(0, 0, -1, INSERT_L + 1, 1.6),                 # tap drill for M2x0.4
+          k.cyl(0, 0, -0.01, 0.25, 2.1, 1.6), k.cyl(0, 0, INSERT_L - 0.25, INSERT_L + 0.01, 1.6, 2.1))
+
+    occ = root.occurrences.addNewComponent(adsk.core.Matrix3D.create())
+    comp = occ.component
+    comp.name = 'Brass heat-set insert M2 x 3 x 3.2'
+    comp.bRepBodies.add(body)
+    b = comp.bRepBodies.item(0)
+    b.name = 'Insert'
+
+    bore = None
+    for f in b.faces:
+        g = f.geometry
+        if isinstance(g, adsk.core.Cylinder) and abs(g.radius - 0.08) < 1e-4:
+            bore = f
+    tf = comp.features.threadFeatures
+    info = tf.createThreadInfo(True, 'ISO Metric profile', 'M2x0.4', '6H')
+    ti = tf.createInput(bore, info)
+    ti.isModeled = True
+    ti.isFullLength = True
+    tf.add(ti)
+
+    mats = app.materialLibraries.itemByName('Fusion Material Library')
+    brass = design.materials.itemByName('Brass') or design.materials.addByCopy(mats.materials.itemByName('Brass'), 'Brass')
+    looks = app.materialLibraries.itemByName('Fusion Appearance Library')
+    shine = design.appearances.itemByName('Brass - Polished') or \
+        design.appearances.addByCopy(looks.appearances.itemByName('Brass - Polished'), 'Brass - Polished')
+    b = comp.bRepBodies.item(0)
+    b.material = brass
+    b.appearance = shine
+    return occ
+
+
 def outer_shell(root):
     """Builds the outer capsule as a filleted solid; returns that body."""
     sk = root.sketches.add(root.xYConstructionPlane)
@@ -295,9 +367,14 @@ def run(_context: str):
     sw = k.join(k.box(7.975, 14.675, 7.25, 10.05, SPLIT, 16.0),
                 k.box(9.875, 11.175, 10.05, 11.5, 14.9, 15.9))
     new_part(root, 'Slide switch SHOU HAN MSK12C02', [sw])
-    ins = [k.cyl(x, y, FLOOR_TOP - 3.0, FLOOR_TOP, 3.2) for x, y in FOOT_SCREWS]
-    ins.append(k.cyl(*NOSE_SCREW, SPLIT, SPLIT + 3.0, 3.2))
-    new_part(root, 'Brass heat-set insert M2 x 3 x 3.2', ins)
+    # Inserts go in lead-in first: downward into the base floor, upward into the lid's nose boss.
+    insert = heat_set_insert(app, design, root, k)
+    # Moving the modelling occurrence in direct mode would drag the component's geometry with it,
+    # so every placed insert is a fresh occurrence and the modelling one is removed.
+    for x, y in FOOT_SCREWS:
+        root.occurrences.addExistingComponent(insert.component, frame((x, y, FLOOR_TOP - 3.0), (1, 0, 0), (0, 1, 0)))
+    root.occurrences.addExistingComponent(insert.component, frame((*NOSE_SCREW, SPLIT + 3.0), (1, 0, 0), (0, -1, 0)))
+    insert.deleteMe()
     scr = []
     for x, y in FOOT_SCREWS:
         scr.append(k.join(k.cyl(x, y, -1.6, -0.6, 3.8, 2.0), k.cyl(x, y, -0.6, 6.4, 2.0)))
