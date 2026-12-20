@@ -8,6 +8,11 @@
 //! Wiring (XIAO ESP32-C6): hotshoe centre contact to D0 (GPIO0), shoe rail to
 //! GND. The internal pull-up holds D0 high until the shutter fires. The user
 //! LED lights while the phone is connected.
+//!
+//! D0 also picks up spikes shorter than a couple of microseconds, even with
+//! nothing on the shoe, while a real X-contact closure always holds low for
+//! tens of microseconds at least, even at 1/1000. A pulse counter with a
+//! glitch filter tells the two apart (see [`watch`]).
 
 #![no_std]
 #![no_main]
@@ -31,6 +36,9 @@ use esp_backtrace as _;
 use esp_hal::Persistable;
 use esp_hal::clock::CpuClock;
 use esp_hal::gpio::{Input, InputConfig, Level, Output, OutputConfig, Pull};
+use esp_hal::pcnt::Pcnt;
+use esp_hal::pcnt::channel::{CtrlMode, EdgeMode};
+use esp_hal::pcnt::unit::Counter;
 use esp_hal::peripherals::TIMG1;
 use esp_hal::rng::{Rng, Trng, TrngSource};
 use esp_hal::rtc_cntl::Rtc;
@@ -47,6 +55,13 @@ esp_bootloader_esp_idf::esp_app_desc!();
 
 /// Contact bounce: a closure this soon after the contact opened is the same shot.
 const DEBOUNCE: Duration = Duration::from_millis(150);
+/// The pulse counter ignores lows shorter than this many APB cycles: 160 at
+/// 40 MHz is 4 us. Bench spikes never reached 2 us; real shots always passed
+/// 25 us, the filter's maximum.
+const GLITCH_CYCLES: u16 = 160;
+/// How long after D0 falls to look for a filtered pulse. A real closure has
+/// passed the filter well before this.
+const SETTLE: Duration = Duration::from_millis(2);
 
 /// How long to keep recording without Bluetooth before resetting to retry it.
 /// Shots survive the reset in RTC memory.
@@ -94,6 +109,15 @@ async fn main(_spawner: Spawner) -> ! {
     wdt.enable();
 
     let mut shutter = Input::new(peripherals.GPIO0, InputConfig::default().with_pull(Pull::Up));
+    let pcnt = Pcnt::new(peripherals.PCNT);
+    let unit = &pcnt.unit0;
+    unit.set_filter(Some(GLITCH_CYCLES)).expect("glitch filter within 1023 cycles");
+    unit.clear();
+    unit.channel0.set_edge_signal(shutter.peripheral_input());
+    unit.channel0.set_ctrl_mode(CtrlMode::Keep, CtrlMode::Keep);
+    unit.channel0.set_input_mode(EdgeMode::Increment, EdgeMode::Hold);
+    unit.resume();
+    let closures = &unit.counter;
     let mut led = Output::new(peripherals.GPIO15, Level::High, OutputConfig::default());
     let log = RefCell::new(log);
     let changed = Signal::new();
@@ -104,7 +128,7 @@ async fn main(_spawner: Spawner) -> ! {
         Err(e) => {
             // Keep recording shots, then reset to retry; the log survives it.
             warn!("bluetooth: {e:?}");
-            select3(watch(&mut shutter, &shared), Timer::after(BLE_RETRY), feed(&mut wdt)).await;
+            select3(watch(&mut shutter, closures, &shared), Timer::after(BLE_RETRY), feed(&mut wdt)).await;
             warn!("restarting");
             esp_hal::system::software_reset()
         }
@@ -130,7 +154,7 @@ async fn main(_spawner: Spawner) -> ! {
                 None => Timer::after(BLE_RETRY).await,
             }
         },
-        watch(&mut shutter, &shared),
+        watch(&mut shutter, closures, &shared),
         feed(&mut wdt),
     )
     .await;
@@ -139,18 +163,27 @@ async fn main(_spawner: Spawner) -> ! {
     esp_hal::system::software_reset()
 }
 
-/// Records shots.
-async fn watch(shutter: &mut Input<'_>, shared: &ble::Shared<'_, '_>) -> ! {
+/// Records shots, skipping falls on D0 that the filtered `closures` counter
+/// didn't see.
+async fn watch(shutter: &mut Input<'_>, closures: &Counter<'_, 0>, shared: &ble::Shared<'_, '_>) -> ! {
     loop {
         if shutter.is_low() {
             shutter.wait_for_high().await;
             shared.log.borrow_mut().release((shared.now_us)());
             Timer::after(DEBOUNCE).await;
         }
+        let before = closures.get();
         shutter.wait_for_low().await;
+        let closed_at = (shared.now_us)();
+        // The counter wraps, so only equality means nothing passed the filter.
+        Timer::after(SETTLE).await;
+        if closures.get() == before {
+            info!("glitch ignored");
+            continue;
+        }
         {
             let mut log = shared.log.borrow_mut();
-            let seq = log.record((shared.now_us)());
+            let seq = log.record(closed_at);
             info!("shot #{seq}; {} pending", log.pending());
         }
         shared.changed.signal(());
